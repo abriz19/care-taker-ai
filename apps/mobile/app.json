@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "care-taker-ai",
+    "slug": "care-taker-ai",
+    "scheme": "caretakerai",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.abriz.caretakerai",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.abriz.caretakerai"
+    },
+    "web": {
+      "output": "single"
+    },
+    "plugins": ["expo-router"]
+  }
+}

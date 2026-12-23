@@ -1,0 +1,55 @@
+{
+  "name": "care-taker-ai",
+  "description": "One backend, one web app and one mobile app in a single monorepo.",
+  "private": true,
+  "workspaces": [
+    "./apps/*",
+    "./packages/*"
+  ],
+  "scripts": {
+    "setup": "bash scripts/setup-env.sh",
+    "backend:dev": "yarn workspace backend start:dev",
+    "backend:build": "yarn workspace backend build",
+    "backend:start": "yarn workspace backend start:prod",
+    "web:dev": "yarn workspace web dev",
+    "web:build": "yarn workspace web build",
+    "web:start": "yarn workspace web start",
+    "mobile:dev": "yarn workspace mobile start",
+    "mobile:ios": "yarn workspace mobile ios",
+    "mobile:android": "yarn workspace mobile android",
+    "mobile:web": "yarn workspace mobile web",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "lint:fix": "turbo run lint -- --fix",
+    "test": "turbo run test",
+    "test:integration": "yarn workspace backend test:integration",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "check": "yarn format && turbo run typecheck lint test build && yarn prisma:validate",
+    "codegen": "yarn workspace backend schema:generate && yarn workspace @abriz/types codegen",
+    "prisma:generate": "yarn workspace backend prisma:generate",
+    "prisma:validate": "yarn workspace backend prisma:validate",
+    "prisma:migrate:create": "yarn workspace backend prisma:migrate:create",
+    "prisma:migrate:dev": "yarn workspace backend prisma:migrate:dev",
+    "prisma:migrate:deploy": "yarn workspace backend prisma:migrate:deploy",
+    "prisma:migrate:status": "yarn workspace backend prisma:migrate:status",
+    "db:up": "docker compose -f infrastructure/compose.yml up -d --wait db",
+    "db:down": "docker compose -f infrastructure/compose.yml down"
+  },
+  "devDependencies": {
+    "@abriz/config": "workspace:*",
+    "prettier": "^3.3.3",
+    "turbo": "^2.9.16",
+    "typescript": "~5.9.3"
+  },
+  "resolutions": {
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "packageManager": "yarn@4.5.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "prettier": "@abriz/config/prettier"
+}

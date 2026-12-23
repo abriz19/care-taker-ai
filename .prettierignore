@@ -1,0 +1,11 @@
+.yarn
+yarn.lock
+dist
+.next
+.expo
+.turbo
+coverage
+apps/backend/schema.gql
+packages/types/src/generated
+next-env.d.ts
+AGENTS.md

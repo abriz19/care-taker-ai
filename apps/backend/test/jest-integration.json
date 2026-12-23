@@ -1,0 +1,15 @@
+{
+  "rootDir": "..",
+  "globalSetup": "<rootDir>/test/global-setup.ts",
+  "roots": ["<rootDir>/test"],
+  "testRegex": "\\.integration-spec\\.ts$",
+  "testEnvironment": "node",
+  "transform": {
+    "^.+\\.ts$": "ts-jest"
+  },
+  "moduleNameMapper": {
+    "^@config$": "<rootDir>/src/config",
+    "^@infrastructure/(.+)$": "<rootDir>/src/infrastructure/$1",
+    "^@shared/(.+)$": "<rootDir>/src/shared/$1"
+  }
+}
