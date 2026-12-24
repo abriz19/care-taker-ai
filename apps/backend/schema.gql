@@ -33,4 +33,12 @@ type User {
   createdAt: DateTime!
   email: String
   id: ID!
+
+  """Null means the account is not linked yet."""
+  role: UserRole
+}
+
+enum UserRole {
+  PROPERTY_MANAGER
+  TENANT
 }

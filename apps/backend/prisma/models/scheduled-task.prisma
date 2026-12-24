@@ -1,0 +1,22 @@
+enum ScheduledTaskType {
+  TRIAGE_REQUEST
+
+  @@map("scheduled_task_type")
+}
+
+model ScheduledTask {
+  id          String             @id @default(uuid()) @db.Uuid
+  type        ScheduledTaskType
+  requestId   String             @map("request_id") @db.Uuid
+  /// "triage:<requestId>:<round>"
+  dedupeKey   String             @unique @map("dedupe_key")
+  runAt       DateTime           @default(now()) @map("run_at") @db.Timestamptz(3)
+  attempts    Int                @default(0)
+  lockedUntil DateTime?          @map("locked_until") @db.Timestamptz(3)
+  completedAt DateTime?          @map("completed_at") @db.Timestamptz(3)
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  request     MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([completedAt, runAt])
+  @@map("scheduled_tasks")
+}

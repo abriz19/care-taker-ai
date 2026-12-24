@@ -11,6 +11,8 @@
     "test": "jest",
     "test:integration": "jest --config test/jest-integration.json --runInBand",
     "schema:generate": "nest build && node dist/scripts/generate-schema",
+    "manager:add": "nest build && node dist/scripts/manager-add",
+    "seed:demo": "nest build && node dist/scripts/seed-demo",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:migrate:create": "prisma migrate dev --create-only",
