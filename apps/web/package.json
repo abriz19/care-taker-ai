@@ -16,6 +16,7 @@
     "@abriz/types": "workspace:*",
     "@tanstack/react-query": "^5.66.0",
     "clsx": "^2.1.1",
+    "firebase": "13.5.1",
     "next": "16.4.5",
     "react": "19.2.3",
     "react-dom": "19.2.3",
