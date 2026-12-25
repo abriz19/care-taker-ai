@@ -12,6 +12,12 @@ import { FindManagedRequestsQuery } from "../impl/find-managed-requests.query";
 
 const PAGE_SIZE = 25;
 
+const reviewReasonFor = (needsReview: boolean | null | undefined) => {
+  if (needsReview === true) return { not: null };
+
+  return needsReview === false ? null : undefined;
+};
+
 @QueryHandler(FindManagedRequestsQuery)
 export class FindManagedRequestsHandler implements IQueryHandler<FindManagedRequestsQuery> {
   constructor(
@@ -32,6 +38,7 @@ export class FindManagedRequestsHandler implements IQueryHandler<FindManagedRequ
       // An explicit null means "no filter", not "is empty".
       status: filter?.status ?? undefined,
       urgency: filter?.urgency ?? undefined,
+      reviewReason: reviewReasonFor(filter?.needsReview),
     };
     const [rows, totalCount] = await Promise.all([
       this.prismaService.maintenanceRequest.findMany({

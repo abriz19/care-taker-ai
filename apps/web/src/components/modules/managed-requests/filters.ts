@@ -5,6 +5,7 @@ import { STATUS_LABELS, URGENCY_LABELS } from "./labels";
 export interface Filters {
   status: RequestStatus | null;
   urgency: Urgency | null;
+  needsReview: boolean;
   page: number;
 }
 
@@ -23,15 +24,18 @@ export function parseFilters(params: {
   return {
     status: oneOf(STATUS_LABELS, params.get("status")),
     urgency: oneOf(URGENCY_LABELS, params.get("urgency")),
+    needsReview: params.get("needsReview") === "true",
     page: /^[1-9]\d{0,5}$/.test(page) ? Number(page) : 1,
   };
 }
 
 /** "?status=…" for the filters and page that are set, else nothing. */
-export function filterQuery({ status, urgency, page }: Filters): string {
+export function filterQuery(filters: Filters): string {
+  const { status, urgency, needsReview, page } = filters;
   const query = new URLSearchParams({
     ...(status && { status }),
     ...(urgency && { urgency }),
+    ...(needsReview && { needsReview: "true" }),
     ...(page > 1 && { page: String(page) }),
   }).toString();
 

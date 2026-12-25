@@ -2,7 +2,9 @@ import type {
   ActivityType,
   MaintenanceCategory,
   RequestStatus,
+  ReviewReason,
   SafetyHazard,
+  TriageConfidence,
   Urgency,
 } from "@abriz/types";
 
@@ -40,6 +42,29 @@ export const HAZARD_LABELS: Record<SafetyHazard, string> = {
   SEWAGE: "Sewage",
   STRUCTURAL: "Structural damage",
 };
+
+export const CONFIDENCE_LABELS: Record<TriageConfidence, string> = {
+  HIGH: "High",
+  MEDIUM: "Medium",
+  LOW: "Low",
+};
+
+/** Why a person has to assess a request. */
+export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
+  AI_NOT_CONFIGURED: "AI is not set up",
+  AI_UNAVAILABLE: "The AI service was not available",
+  AI_REFUSED: "The AI declined to assess it",
+  AI_INVALID_OUTPUT: "The AI gave an answer that could not be used",
+  LOW_CONFIDENCE: "The AI is not sure",
+};
+
+/** The API can know values that this app does not know yet. */
+export const labelOf = (
+  labels: Record<string, string>,
+  value: string,
+): string =>
+  (Object.hasOwn(labels, value) ? labels[value] : undefined) ??
+  `Other (${value})`;
 
 const ACTIVITY_LABELS: Record<ActivityType, string> = {
   SUBMITTED: "Request submitted",

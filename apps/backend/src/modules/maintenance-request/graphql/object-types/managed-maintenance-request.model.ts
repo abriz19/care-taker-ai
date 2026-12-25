@@ -4,9 +4,12 @@ import {
   ActivityType,
   MaintenanceCategory,
   RequestStatus,
+  ReviewReason,
   SafetyHazard,
+  TriageConfidence,
   Urgency,
 } from "../enums";
+import { ClarificationModel } from "./clarification.model";
 import { UnitModel } from "./unit.model";
 import { VisitWindowModel } from "./visit-window.model";
 
@@ -34,6 +37,36 @@ export class RequestActivityModel {
   createdAt: Date;
 }
 
+/** The AI's assessment, as it came. Only managers see it: it holds text written by the AI. */
+@ObjectType("TriageResult")
+export class TriageResultModel {
+  @Field(() => MaintenanceCategory)
+  category: MaintenanceCategory;
+
+  @Field(() => Urgency)
+  urgency: Urgency;
+
+  @Field(() => [SafetyHazard])
+  hazards: SafetyHazard[];
+
+  @Field()
+  suspectedCause: string;
+
+  @Field(() => [String])
+  safetyConcerns: string[];
+
+  @Field(() => TriageConfidence)
+  confidence: TriageConfidence;
+
+  @Field(() => [String], {
+    description: "What the AI would ask, also when nobody asks the tenant.",
+  })
+  questions: string[];
+
+  @Field(() => Date)
+  createdAt: Date;
+}
+
 /** A row of the manager's list. */
 @ObjectType("ManagedRequestSummary")
 export class ManagedRequestSummaryModel {
@@ -48,6 +81,12 @@ export class ManagedRequestSummaryModel {
 
   @Field(() => MaintenanceCategory, { nullable: true })
   category: MaintenanceCategory | null;
+
+  @Field(() => ReviewReason, {
+    nullable: true,
+    description: "Why a person has to look at it. Null when nobody has to.",
+  })
+  reviewReason: ReviewReason | null;
 
   @Field(() => UnitModel)
   unit: UnitModel;
@@ -83,6 +122,12 @@ export class ManagedMaintenanceRequestModel {
   @Field(() => MaintenanceCategory, { nullable: true })
   category: MaintenanceCategory | null;
 
+  @Field(() => ReviewReason, {
+    nullable: true,
+    description: "Why a person has to look at it. Null when nobody has to.",
+  })
+  reviewReason: ReviewReason | null;
+
   @Field(() => [SafetyHazard])
   hazards: SafetyHazard[];
 
@@ -112,6 +157,15 @@ export class ManagedMaintenanceRequestModel {
 
   @Field(() => String, { nullable: true })
   contactEmail: string | null;
+
+  @Field(() => TriageResultModel, {
+    nullable: true,
+    description: "Of the latest round that has a result.",
+  })
+  triage: TriageResultModel | null;
+
+  @Field(() => [ClarificationModel])
+  clarifications: ClarificationModel[];
 
   @Field(() => [RequestActivityModel], { description: "Oldest first." })
   activities: RequestActivityModel[];

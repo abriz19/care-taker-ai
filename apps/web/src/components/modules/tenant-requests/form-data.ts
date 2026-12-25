@@ -135,7 +135,42 @@ export function toSubmission(
 }
 
 const UNFINISHED = "Enter a date and time here, or remove this visit.";
-const NO_VISIT = "Add at least one time when someone can visit.";
+const NO_VISIT = "Add a visit time, unless you tick a danger above.";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_DAYS_AHEAD = 60;
+
+/**
+ * The backend's rules for a visit time, in its words. The backend decides: this
+ * only words a send it has already refused, and never holds one back. It checks
+ * visits only once all other fields are right, so without this a refused form
+ * would report them one send late.
+ */
+function visitProblem(
+  { startsAt, endsAt }: VisitWindowInput,
+  now: number,
+): { end: keyof VisitWindowInput; message: string } | undefined {
+  const start = Date.parse(startsAt);
+  const end = Date.parse(endsAt);
+
+  if (end <= start) {
+    return { end: "endsAt", message: "A visit must end after it starts." };
+  }
+  if (end <= now) {
+    return { end: "endsAt", message: "A visit must end in the future." };
+  }
+  if (start > now + MAX_DAYS_AHEAD * DAY_MS) {
+    return {
+      end: "startsAt",
+      message: `A visit must start within ${MAX_DAYS_AHEAD} days.`,
+    };
+  }
+  if (end - start > DAY_MS) {
+    return { end: "endsAt", message: "A visit can last at most 24 hours." };
+  }
+
+  return undefined;
+}
 
 function inPlainWords(
   field: string,
@@ -200,6 +235,13 @@ export function toFormErrors(
 
   // The backend checks the visits only after the fields: say it now.
   if (input.visitWindows.length === 0) errors.visitWindows = NO_VISIT;
+  input.visitWindows.forEach((visit, index) => {
+    const problem = visitProblem(visit, Date.now());
+    const row = sentRows[index];
+    if (problem && row !== undefined) {
+      errors[`visitWindows.${row}.${problem.end}`] ??= problem.message;
+    }
+  });
   if (unfinishedRows.length > 0) {
     delete errors.visitWindows;
     for (const row of unfinishedRows) {

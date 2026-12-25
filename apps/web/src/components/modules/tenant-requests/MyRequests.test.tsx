@@ -80,8 +80,14 @@ const serve = (initial: TenantRequestFieldsFragment) => {
 const wait = (milliseconds: number) =>
   act(() => vi.advanceTimersByTimeAsync(milliseconds));
 
+const guidanceRegion = () =>
+  screen.queryByRole("region", { name: "Emergency: read this now" });
+
 describe("the tenant's requests", () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+  });
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
@@ -126,6 +132,99 @@ describe("the tenant's requests", () => {
     renderWithClient(<RequestDetail id="request-1" />);
 
     expect(await screen.findByText("Leave the building now.")).toBeTruthy();
+  });
+
+  it("puts the guidance of an open emergency first and focuses it", async () => {
+    serve(stored("EMERGENCY"));
+    const { container } = renderWithClient(<RequestDetail id="request-1" />);
+    await screen.findByText("Leave the building now.");
+
+    expect(document.activeElement).toBe(guidanceRegion());
+    expect(container.firstElementChild).toBe(guidanceRegion());
+  });
+
+  it("does so when the emergency comes while the page is open", async () => {
+    vi.useFakeTimers();
+    const server = serve(stored("TRIAGING"));
+    const { container } = renderWithClient(<RequestDetail id="request-1" />);
+    await wait(100);
+    expect(guidanceRegion()).toBeNull();
+    const back = screen.getByRole("link", { name: "Back to your requests" });
+    back.focus();
+
+    server.current = stored("EMERGENCY", "2030-01-01T10:00:00.000Z");
+    await wait(30_000);
+
+    expect(document.activeElement).toBe(guidanceRegion());
+    expect(container.firstElementChild).toBe(guidanceRegion());
+
+    // Once: a later change does not take the focus again.
+    back.focus();
+    server.current = stored("EMERGENCY", "2030-01-01T11:00:00.000Z");
+    await wait(30_000);
+
+    expect(document.activeElement).toBe(back);
+  });
+
+  it("loads the guidance again with each check until that succeeds", async () => {
+    vi.useFakeTimers();
+    const server = { current: stored("TRIAGING"), isDown: false };
+    fake.request.mockImplementation((document: unknown) =>
+      server.isDown && document === MyMaintenanceRequestDocument
+        ? Promise.reject(new ApiError("network", "Could not reach the server."))
+        : Promise.resolve({ myMaintenanceRequest: server.current }),
+    );
+    renderWithClient(<RequestDetail id="request-1" />);
+    await wait(100);
+
+    server.current = stored("EMERGENCY", "2030-01-01T10:00:00.000Z");
+    server.isDown = true;
+    await wait(30_000);
+
+    const status = screen.getByRole("status").textContent;
+    expect(status).toContain("The safety advice is being loaded.");
+    expect(status).toContain("call your local emergency number");
+    expect(status).not.toContain("Follow the safety advice.");
+
+    // Nothing between the checks.
+    await wait(20_000);
+    expect(callsTo(MyMaintenanceRequestDocument)).toBe(2);
+    await wait(10_000);
+    expect(callsTo(MyMaintenanceRequestDocument)).toBe(3);
+
+    server.isDown = false;
+    await wait(30_000);
+
+    expect(document.activeElement).toBe(guidanceRegion());
+    expect(screen.getByRole("status").textContent).toContain(
+      "Follow the safety advice.",
+    );
+
+    await wait(60_000);
+    expect(callsTo(MyMaintenanceRequestDocument)).toBe(4);
+  });
+
+  it("asks nothing of the tenant while questions cannot be answered", async () => {
+    serve(stored("NEEDS_INFORMATION"));
+    renderWithClient(<RequestDetail id="request-1" />);
+
+    expect(await screen.findByText("Being assessed")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Status: Being assessedYour request is being assessed.",
+    );
+  });
+
+  it("says that a mistyped address leads nowhere, in plain words", async () => {
+    fake.request.mockRejectedValue(
+      new ApiError("request", "Validation failed (uuid is expected)"),
+    );
+    renderWithClient(<RequestDetail id="nonsense" />);
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "This address does not lead to a request.",
+      ),
+    );
   });
 
   it("asks for the status every 30 seconds and loads a change", async () => {

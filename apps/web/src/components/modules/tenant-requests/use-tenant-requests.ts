@@ -18,8 +18,14 @@ import type { Submission } from "./form-data";
 const STATUS_INTERVAL = 30_000;
 const GIVE_UP_AFTER = 30_000;
 
+export type SentSubmission = Submission & {
+  /** What the form held when it was sent, as text, to see later changes. */
+  content: string;
+};
+
 export interface SubmitAnswer {
   request: TenantRequestFieldsFragment;
+  content: string;
   visitsHeldBack: boolean;
   /** It came after the form had already given up waiting. */
   isLate: boolean;
@@ -37,10 +43,10 @@ export function useSubmitRequest({
   onError,
 }: {
   onAnswer: (answer: SubmitAnswer) => void;
-  onError: (error: Error, submission: Submission) => void;
+  onError: (error: Error, submission: SentSubmission) => void;
 }) {
   return useMutation({
-    mutationFn: async ({ input, visitsHeldBack }: Submission) => {
+    mutationFn: async ({ input, visitsHeldBack, content }: SentSubmission) => {
       const sender = currentUid();
       let isLate = false;
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,7 +55,7 @@ export function useSubmitRequest({
         .request(SubmitMaintenanceRequestDocument, { input })
         .then(({ submitMaintenanceRequest: request }) => {
           if (currentUid() === sender) {
-            onAnswer({ request, visitsHeldBack, isLate });
+            onAnswer({ request, content, visitsHeldBack, isLate });
           }
         });
       const givenUp = new Promise<never>((_resolve, reject) => {
@@ -114,12 +120,14 @@ export function useMyRequest(id: string) {
       ? polled
       : undefined;
 
-  // The guidance belongs to the status, so a change loads the request again.
+  // The guidance belongs to the status, so a change loads the request again,
+  // and so does each later check for as long as that load has not succeeded.
   const changedAt = newer?.updatedAt;
+  const checkedAt = poll.dataUpdatedAt;
   const { refetch } = detail;
   useEffect(() => {
     if (changedAt) void refetch();
-  }, [changedAt, refetch]);
+  }, [changedAt, checkedAt, refetch]);
 
   return {
     ...detail,

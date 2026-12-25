@@ -22,6 +22,11 @@ export const HAZARD_CHOICES: { value: SafetyHazard; label: string }[] = [
   { value: "SEWAGE", label: "Sewage is coming into the home" },
 ];
 
+const ASSESSING = {
+  label: "Being assessed",
+  explanation: "Your request is being assessed.",
+};
+
 export const STATUS_TEXT: Record<
   RequestStatus,
   { label: string; explanation: string }
@@ -34,14 +39,9 @@ export const STATUS_TEXT: Record<
     label: "Received",
     explanation: "Your request is saved and waits to be assessed.",
   },
-  TRIAGING: {
-    label: "Being assessed",
-    explanation: "Your request is being assessed.",
-  },
-  NEEDS_INFORMATION: {
-    label: "More information needed",
-    explanation: "Something is missing to assess your request.",
-  },
+  TRIAGING: ASSESSING,
+  // The questions cannot be answered yet, so nothing is asked of the tenant.
+  NEEDS_INFORMATION: ASSESSING,
   READY_FOR_DISPATCH: {
     label: "Ready to be scheduled",
     explanation: "Your request has been assessed.",

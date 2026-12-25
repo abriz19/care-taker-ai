@@ -1,6 +1,7 @@
 import { ArgsType, Field, InputType, Int } from "@nestjs/graphql";
 import { Type } from "class-transformer";
 import {
+  IsBoolean,
   IsEnum,
   IsInt,
   IsOptional,
@@ -21,6 +22,14 @@ export class ManagedRequestFilter {
   @IsOptional()
   @IsEnum(Urgency)
   urgency?: Urgency | null;
+
+  @Field(() => Boolean, {
+    nullable: true,
+    description: "True for requests that have a reviewReason.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  needsReview?: boolean | null;
 }
 
 @ArgsType()

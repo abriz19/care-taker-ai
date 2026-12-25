@@ -97,6 +97,20 @@ describe("SubmitMaintenanceRequestHandler", () => {
     expect(update).not.toHaveBeenCalled();
   });
 
+  it.each(["The kitchen tap drips.", "Fire"])(
+    "stores the triage task together with the request: %s",
+    async (description) => {
+      await submit({ description });
+
+      const [[{ data }]] = create.mock.calls as [
+        [{ data: { id: string; tasks: unknown } }],
+      ];
+      expect(data.tasks).toEqual({
+        create: { type: "TRIAGE_REQUEST", dedupeKey: `triage:${data.id}:1` },
+      });
+    },
+  );
+
   it("raises an emergency with each hazard and rule once", async () => {
     await submit({
       description: "Fire! There is a burning smell.",

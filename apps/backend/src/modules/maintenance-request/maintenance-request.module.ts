@@ -7,6 +7,8 @@ import { ManagedMaintenanceRequestResolver } from "./graphql/resolvers/managed-m
 import { TenantMaintenanceRequestResolver } from "./graphql/resolvers/tenant-maintenance-request.resolver";
 import { QUERY_HANDLERS } from "./queries";
 import { TenantRequestService } from "./services/tenant-request.service";
+import { TriageQueue } from "./worker/triage-queue.service";
+import { TriageWorker } from "./worker/triage-worker.service";
 
 @Module({
   imports: [UserAccessModule],
@@ -15,6 +17,8 @@ import { TenantRequestService } from "./services/tenant-request.service";
     TenantMaintenanceRequestResolver,
     ManagedMaintenanceRequestResolver,
     TenantRequestService,
+    TriageQueue,
+    TriageWorker,
     ...QUERY_HANDLERS,
     ...COMMAND_HANDLERS,
   ],

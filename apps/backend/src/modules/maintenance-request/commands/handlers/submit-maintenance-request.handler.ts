@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   ForbiddenException,
   HttpException,
@@ -36,6 +37,7 @@ import {
   TenantRequestService,
   type TenantRequest,
 } from "../../services/tenant-request.service";
+import { triageTask } from "../../services/triage-task";
 import { rentedBy } from "../../services/unit-view";
 import {
   SubmitMaintenanceRequestCommand,
@@ -147,9 +149,13 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
     request: SubmitMaintenanceRequestPayload,
     hits: SafetyHit[],
   ): Promise<TenantRequest> {
+    // Made here because the key of the triage task contains it.
+    const requestId = randomUUID();
+
     return this.prismaService.$transaction(async (tx) => {
       const { id, status } = await tx.maintenanceRequest.create({
         data: {
+          id: requestId,
           submissionId: request.submissionId,
           unitId: request.unitId,
           tenantUserId,
@@ -167,6 +173,7 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
               endsAt,
             })),
           },
+          tasks: { create: triageTask(requestId, 1) },
           activities: {
             create: {
               type: ActivityType.SUBMITTED,

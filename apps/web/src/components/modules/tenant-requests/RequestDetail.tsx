@@ -9,24 +9,36 @@ import { useMyRequest } from "./use-tenant-requests";
 
 export function RequestDetail({ id }: { id: string }) {
   const { request, status, isStatusStale, error, refetch } = useMyRequest(id);
+  // The API's words for a mistyped address are technical.
+  const message = error?.message.includes("uuid is expected")
+    ? "This address does not lead to a request."
+    : error?.message;
+  // The status check can be ahead of the request, which carries the guidance.
+  const isGuidanceMissing =
+    status === "EMERGENCY" && !request?.safetyGuidance.length;
 
   return (
     <>
-      <Link href="/requests" className="underline">
+      {request && request.safetyGuidance.length > 0 && (
+        <SafetyGuidanceList guidance={request.safetyGuidance} headingAs="h2" />
+      )}
+      {/* inline-block, or the gap to the guidance above it is lost. */}
+      <Link href="/requests" className="inline-block underline">
         Back to your requests
       </Link>
       <h1 className="text-2xl font-semibold">Your request</h1>
-      <LoadFailed message={error?.message} onRetry={() => void refetch()} />
-      {request && request.safetyGuidance.length > 0 && (
-        <SafetyGuidanceList guidance={request.safetyGuidance} />
-      )}
+      <LoadFailed message={message} onRetry={() => void refetch()} />
       <div role="status" className="space-y-1">
         {status ? (
           <>
             <p>
               Status: <strong>{STATUS_TEXT[status].label}</strong>
             </p>
-            <p>{STATUS_TEXT[status].explanation}</p>
+            <p>
+              {isGuidanceMissing
+                ? "Do not wait for a reply. If you are in danger, leave and call your local emergency number. The safety advice is being loaded."
+                : STATUS_TEXT[status].explanation}
+            </p>
           </>
         ) : (
           !error && <p>Loading…</p>

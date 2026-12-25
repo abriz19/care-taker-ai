@@ -11,12 +11,18 @@ import type { Filters } from "./filters";
 // Never taken from the cache without asking again: a new emergency must show.
 // networkMode "always": offline, fail with a message instead of waiting.
 
-export const useManagedRequests = ({ status, urgency, page }: Filters) =>
+export const useManagedRequests = ({
+  status,
+  urgency,
+  needsReview,
+  page,
+}: Filters) =>
   useQuery({
-    queryKey: ["managed-requests", status, urgency, page],
+    queryKey: ["managed-requests", status, urgency, needsReview, page],
     queryFn: () =>
       apiClient.request(ManagedMaintenanceRequestsDocument, {
-        filter: { status, urgency },
+        // Unticked means all requests, not those that need no review.
+        filter: { status, urgency, ...(needsReview && { needsReview }) },
         page,
       }),
     staleTime: 0,

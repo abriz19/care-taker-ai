@@ -11,6 +11,18 @@ enum ActivityType {
   TRIAGE_STARTED
 }
 
+type Clarification {
+  answer: String
+  id: ID!
+  kind: ClarificationKind!
+  question: String!
+}
+
+enum ClarificationKind {
+  TEXT
+  YES_NO
+}
+
 enum DatabaseStatus {
   DOWN
   UP
@@ -48,6 +60,7 @@ type ManagedMaintenanceRequest {
   """Oldest first."""
   activities: [RequestActivity!]!
   category: MaintenanceCategory
+  clarifications: [Clarification!]!
   contactEmail: String
   contactName: String!
   contactPhone: String!
@@ -56,8 +69,14 @@ type ManagedMaintenanceRequest {
   hazards: [SafetyHazard!]!
   id: ID!
   permissionToEnter: Boolean!
+
+  """Why a person has to look at it. Null when nobody has to."""
+  reviewReason: ReviewReason
   safetyRules: [String!]!
   status: RequestStatus!
+
+  """Of the latest round that has a result."""
+  triage: TriageResult
   unit: Unit!
   updatedAt: DateTime!
   urgency: Urgency
@@ -65,6 +84,8 @@ type ManagedMaintenanceRequest {
 }
 
 input ManagedRequestFilter {
+  """True for requests that have a reviewReason."""
+  needsReview: Boolean
   status: RequestStatus
   urgency: Urgency
 }
@@ -79,6 +100,9 @@ type ManagedRequestSummary {
   createdAt: DateTime!
   description: String!
   id: ID!
+
+  """Why a person has to look at it. Null when nobody has to."""
+  reviewReason: ReviewReason
   status: RequestStatus!
   unit: Unit!
   urgency: Urgency
@@ -120,6 +144,14 @@ enum RequestStatus {
   READY_FOR_DISPATCH
   SUBMITTED
   TRIAGING
+}
+
+enum ReviewReason {
+  AI_INVALID_OUTPUT
+  AI_NOT_CONFIGURED
+  AI_REFUSED
+  AI_UNAVAILABLE
+  LOW_CONFIDENCE
 }
 
 type SafetyGuidance {
@@ -174,6 +206,25 @@ type TenantMaintenanceRequest {
   unit: Unit!
   updatedAt: DateTime!
   visitWindows: [VisitWindow!]!
+}
+
+enum TriageConfidence {
+  HIGH
+  LOW
+  MEDIUM
+}
+
+type TriageResult {
+  category: MaintenanceCategory!
+  confidence: TriageConfidence!
+  createdAt: DateTime!
+  hazards: [SafetyHazard!]!
+
+  """What the AI would ask, also when nobody asks the tenant."""
+  questions: [String!]!
+  safetyConcerns: [String!]!
+  suspectedCause: String!
+  urgency: Urgency!
 }
 
 type Unit {

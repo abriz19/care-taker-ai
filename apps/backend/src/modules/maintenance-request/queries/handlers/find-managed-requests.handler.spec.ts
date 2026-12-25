@@ -39,8 +39,25 @@ describe("FindManagedRequestsHandler", () => {
     expect(count).toHaveBeenCalledWith({ where });
   });
 
+  it.each([
+    [true, { not: null }],
+    [false, null],
+  ])(
+    "filters needsReview %s by the review reason",
+    async (needsReview, reviewReason) => {
+      await execute({ filter: { needsReview }, page: 1 });
+
+      expect(count).toHaveBeenLastCalledWith({
+        where: { unit: { property: { managerId: "manager-1" } }, reviewReason },
+      });
+    },
+  );
+
   it("treats a null filter value as no filter", async () => {
-    await execute({ filter: { status: null, urgency: null }, page: 1 });
+    await execute({
+      filter: { status: null, urgency: null, needsReview: null },
+      page: 1,
+    });
 
     expect(count).toHaveBeenLastCalledWith({
       where: { unit: { property: { managerId: "manager-1" } } },

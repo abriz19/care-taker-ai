@@ -157,7 +157,7 @@ const wait = (milliseconds: number) =>
 const UNCONFIRMED =
   "We could not confirm that your request was sent. Please send it again.";
 const SLOW = "This is taking longer than usual.";
-const NO_VISIT = "Add at least one time when someone can visit.";
+const NO_VISIT = "Add a visit time, unless you tick a danger above.";
 
 const refusal = (fieldErrors: Record<string, string[]>): Answer => {
   return () =>
@@ -172,6 +172,8 @@ describe("the tenant's request form", () => {
     vi.resetAllMocks();
     fake.uid = "uid-tenant";
     vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
+    // The day before the visits that the tests fill in.
+    vi.setSystemTime(new Date("2030-01-01T09:00"));
   });
   afterEach(() => {
     cleanup();
@@ -660,9 +662,10 @@ describe("the tenant's request form", () => {
     expect(fake.replace).toHaveBeenCalledWith("/requests/request-1");
   });
 
-  const giveUp = async () => {
+  /** `next` answers the sends after the first, which is given up on. */
+  const giveUp = async (...next: Answer[]) => {
     const late = held();
-    await renderForm([late.answer]);
+    await renderForm([late.answer, ...next]);
     fill();
     vi.useFakeTimers();
     send();
@@ -671,13 +674,345 @@ describe("the tenant's request form", () => {
     return late;
   };
 
-  it("ignores an ordinary answer that comes after giving up", async () => {
+  const summaryBox = () => document.querySelector('form [role="alert"]');
+  const sendButton = () =>
+    screen.getByRole<HTMLButtonElement>("button", { name: "Send request" });
+  const UNCHANGED = "You do not need to send it again.";
+  const CHANGED = "You changed the form since. Send it to report this too.";
+
+  it("says that it is saved when an ordinary answer comes late", async () => {
     const late = await giveUp();
     late.give(stored);
     await wait(100);
 
+    const saved = summaryBox();
+    expect(saved?.textContent).toContain("Your request is saved");
+    expect(saved?.textContent).toContain(UNCHANGED);
+    expect(saved?.textContent).not.toContain(UNCONFIRMED);
+    expect(document.activeElement).toBe(saved);
+    expect(
+      screen
+        .getByRole("link", { name: "View your request" })
+        .getAttribute("href"),
+    ).toBe("/requests/request-1");
     expect(fake.replace).not.toHaveBeenCalled();
     expect(box("What is the problem?").value).toBe("The tap drips.");
+
+    expect(sendButton().disabled).toBe(true);
+    const form = sendButton().closest("form");
+    if (form) fireEvent.submit(form);
+    await wait(100);
+    expect(sent).toHaveLength(1);
+
+    // A correction is a new report, so it is not held back.
+    type("What is the problem?", "The tap pours.");
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("sends a danger ticked before the late answer, to the guidance", async () => {
+    const late = await giveUp(() => Promise.resolve(emergency));
+    fireEvent.click(box("Fire, smoke"));
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain(CHANGED);
+    expect(summaryBox()?.textContent).not.toContain(UNCHANGED);
+    expect(sendButton().disabled).toBe(false);
+    send();
+    await wait(100);
+
+    expect(sent[1]?.reportedHazards).toEqual(["FIRE"]);
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+  });
+
+  it("can send a text corrected before the late answer", async () => {
+    const late = await giveUp();
+    type("What is the problem?", "The tap pours.");
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain(CHANGED);
+    send();
+    await wait(100);
+
+    expect(sent[1]?.description).toBe("The tap pours.");
+    expect(fake.replace).toHaveBeenCalledWith("/requests/request-1");
+  });
+
+  it("holds Send back only while the form holds what was saved", async () => {
+    const late = await giveUp();
+    late.give(stored);
+    await wait(100);
+
+    fireEvent.click(box("You smell gas"));
+    expect(sendButton().disabled).toBe(false);
+    expect(summaryBox()?.textContent).toContain(CHANGED);
+
+    fireEvent.click(box("You smell gas"));
+    fireEvent.click(box("None of these"));
+    expect(sendButton().disabled).toBe(true);
+    expect(summaryBox()?.textContent).toContain(UNCHANGED);
+  });
+
+  it("keeps the failure of a changed send that the late answer does not cover", async () => {
+    const late = await giveUp(offline);
+    type("What is the problem?", "The tap pours.");
+    send();
+    await wait(100);
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain(UNCONFIRMED);
+    expect(summaryBox()?.textContent).toContain("Your request is saved");
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("shows the failure of a send that runs while the late answer comes", async () => {
+    const second = held();
+    const late = await giveUp(second.answer, held().answer);
+    type("What is the problem?", "The tap pours.");
+    send();
+    await wait(100);
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain("Your request is saved");
+    expect(screen.getByRole("button", { name: "Sending…" })).toBeTruthy();
+    await wait(31_000);
+
+    expect(summaryBox()?.textContent).toContain(UNCONFIRMED);
+    expect(summaryBox()?.textContent).toContain(CHANGED);
+
+    // The next send removes the failure, without pulling the page up.
+    box("What is the problem?").focus();
+    send();
+    await wait(100);
+
+    expect(summaryBox()?.textContent).not.toContain(UNCONFIRMED);
+    expect(document.activeElement).toBe(box("What is the problem?"));
+  });
+
+  it("leads on when a send that runs while the late answer comes succeeds", async () => {
+    const second = held();
+    const late = await giveUp(second.answer);
+    send();
+    await wait(100);
+    late.give(stored);
+    await wait(100);
+    second.give(stored);
+    await wait(100);
+
+    expect(fake.replace).toHaveBeenCalledWith("/requests/request-1");
+  });
+
+  it("shows the guidance when the running send turns out an emergency", async () => {
+    const second = held();
+    const late = await giveUp(second.answer);
+    fireEvent.click(box("Fire, smoke"));
+    send();
+    await wait(100);
+    late.give(stored);
+    await wait(100);
+    second.give(emergency);
+    await wait(100);
+
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+  });
+
+  /** A first send that waits for its answer; `next` answers the later ones. */
+  const stillSending = async (...next: Answer[]) => {
+    const first = held();
+    await renderForm([first.answer, ...next]);
+    fill();
+    vi.useFakeTimers();
+    send();
+    await wait(100);
+
+    return first;
+  };
+  const NOT_SENT_SINCE = /What you changed after pressing Send was not sent/;
+  const tickGas = () => fireEvent.click(box("You smell gas"));
+  const typeGas = () => type("What is the problem?", "I smell gas.");
+
+  it.each([
+    ["a danger ticked", tickGas],
+    ["a danger typed", typeGas],
+  ])(
+    "keeps %s while sending, when the answer comes in time",
+    async (_case, change) => {
+      const first = await stillSending();
+      change();
+      first.give(stored);
+      await wait(100);
+
+      expect(fake.replace).not.toHaveBeenCalled();
+      expect(summaryBox()?.textContent).toContain("Your request is saved");
+      expect(summaryBox()?.textContent).toContain(CHANGED);
+      expect(document.activeElement).toBe(summaryBox());
+      expect(sendButton().disabled).toBe(false);
+    },
+  );
+
+  it("sends the danger ticked while sending, to the guidance", async () => {
+    const first = await stillSending(() => Promise.resolve(emergency));
+    tickGas();
+    first.give(stored);
+    await wait(100);
+    send();
+    await wait(100);
+
+    expect(sent[1]?.reportedHazards).toEqual(["GAS_LEAK"]);
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    expect(screen.queryByText(NOT_SENT_SINCE)).toBeNull();
+  });
+
+  it("keeps a danger ticked while a second send runs that answers in time", async () => {
+    const second = held();
+    await giveUp(second.answer);
+    send();
+    await wait(100);
+    tickGas();
+    second.give(stored);
+    await wait(100);
+
+    expect(fake.replace).not.toHaveBeenCalled();
+    expect(box("You smell gas").checked).toBe(true);
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  // The route is a mock, so the request's page never opens: the slowest case.
+  it("says that it is saved in place of the form while the page opens", async () => {
+    const first = await stillSending();
+    first.give(stored);
+    await wait(60_000);
+
+    expect(fake.replace).toHaveBeenCalledWith("/requests/request-1");
+    expect(document.querySelector("form")).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    const saved = screen.getByRole("alert");
+    expect(saved.textContent).toContain("Your request is saved");
+    expect(document.activeElement).toBe(saved);
+    expect(
+      screen
+        .getByRole("link", { name: "View your request" })
+        .getAttribute("href"),
+    ).toBe("/requests/request-1");
+    // The advice stays, above it.
+    expect(notices()).toHaveLength(1);
+    expect(notices()[0]?.nextElementSibling).toBe(saved);
+  });
+
+  it("leads on when only an empty visit time was added while sending", async () => {
+    const first = await stillSending();
+    fireEvent.click(screen.getByRole("button", { name: "Add another time" }));
+    first.give(stored);
+    await wait(100);
+
+    expect(fake.replace).toHaveBeenCalledWith("/requests/request-1");
+  });
+
+  it("says with an emergency what was not sent with it", async () => {
+    const first = await stillSending();
+    tickGas();
+    first.give(emergency);
+    await wait(100);
+
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    expect(screen.getByText(NOT_SENT_SINCE)).toBeTruthy();
+  });
+
+  it("says nothing of the kind with an emergency for an unchanged form", async () => {
+    const first = await stillSending();
+    first.give(emergency);
+    await wait(100);
+
+    expect(screen.queryByText(NOT_SENT_SINCE)).toBeNull();
+  });
+
+  it("does not take half a visit time, which was held back, for a change", async () => {
+    await renderForm([() => Promise.resolve(emergency)]);
+    fill();
+    fireEvent.click(screen.getByRole("button", { name: "Add another time" }));
+    // jsdom cannot half type a date, so say what the browser would.
+    Object.defineProperty(box("Visit 2: from"), "validity", {
+      value: { badInput: true },
+    });
+    send();
+
+    expect(await screen.findByText(/No visit times were saved/)).toBeTruthy();
+    expect(screen.queryByText(NOT_SENT_SINCE)).toBeNull();
+  });
+
+  it("takes the tenant to a late emergency while another page opens", async () => {
+    const first = held();
+    await renderForm([first.answer]);
+    fill();
+    fireEvent.click(box("Fire, smoke"));
+    vi.useFakeTimers();
+    send();
+    await wait(31_000);
+    fireEvent.click(box("Fire, smoke"));
+    fireEvent.click(box("None of these"));
+    send();
+    await wait(100);
+    expect(fake.replace).toHaveBeenCalledWith("/requests/request-1");
+
+    first.give({ ...emergency, id: "request-2" });
+    await wait(100);
+
+    expect(fake.push).toHaveBeenCalledWith("/requests/request-2");
+  });
+
+  it("says that a changed report is being sent, while it is", async () => {
+    const late = await giveUp(held().answer);
+    late.give(stored);
+    await wait(100);
+    type("What is the problem?", "The tap pours.");
+    send();
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain("It is being sent now.");
+    expect(summaryBox()?.textContent).not.toContain("Send it to report");
+
+    tickGas();
+
+    expect(summaryBox()?.textContent).toContain(
+      "A report is being sent without what you changed after pressing Send.",
+    );
+    expect(summaryBox()?.textContent).not.toContain("Send it to report");
+  });
+
+  /** A send that the form holds back, between giving up and the late answer. */
+  const heldBackAfterGivingUp = async () => {
+    const late = await giveUp();
+    fireEvent.click(box("None of these"));
+    send();
+    await wait(100);
+    expect(summaryBox()?.textContent).toContain("Your request was not sent");
+
+    return late;
+  };
+
+  it("drops the form's own refusal once nothing needs to be sent", async () => {
+    const late = await heldBackAfterGivingUp();
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).not.toContain("was not sent");
+    expect(summaryBox()?.textContent).toContain(UNCHANGED);
+    expect(screen.queryByText(/Tick what is happening/)).toBeNull();
+  });
+
+  it("keeps the form's own refusal while the form holds something unsent", async () => {
+    const late = await heldBackAfterGivingUp();
+    type("What is the problem?", "The tap pours.");
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain("Your request was not sent");
+    expect(screen.getByRole("group", { name: /Is any of this/ })).toBeTruthy();
+    expect(box("You smell gas").getAttribute("aria-invalid")).toBe("true");
+    expect(summaryBox()?.textContent).toContain(CHANGED);
   });
 
   it("shows the guidance of an emergency that comes after giving up", async () => {
@@ -895,6 +1230,91 @@ describe("the tenant's request form", () => {
     } finally {
       Reflect.deleteProperty(Element.prototype, "scrollIntoView");
     }
+  });
+
+  it("cannot say whether it was sent after a server error", async () => {
+    await renderForm([
+      () =>
+        Promise.reject(
+          new ApiError("server", "Something went wrong. Please try again."),
+        ),
+    ]);
+    fill();
+    send();
+
+    const failure = await summary();
+    expect(failure.textContent).toContain(UNCONFIRMED);
+    expect(failure.textContent).not.toContain("was not sent");
+  });
+
+  it.each([
+    [
+      "2029-12-31T09:00",
+      "2029-12-31T11:00",
+      "until",
+      "A visit must end in the future.",
+    ],
+    [
+      "2030-01-02T11:00",
+      "2030-01-02T09:00",
+      "until",
+      "A visit must end after it starts.",
+    ],
+    [
+      "2030-03-05T09:00",
+      "2030-03-05T11:00",
+      "from",
+      "A visit must start within 60 days.",
+    ],
+    [
+      "2030-01-02T09:00",
+      "2030-01-03T10:00",
+      "until",
+      "A visit can last at most 24 hours.",
+    ],
+  ])(
+    "reports the visit %s to %s along with the other wrong fields",
+    async (from, until, control, message) => {
+      await renderForm([refusal({ description: ["Too short."] })]);
+      fill();
+      // An empty row first: the message belongs to the second one.
+      fireEvent.click(screen.getByRole("button", { name: "Add another time" }));
+      type("Visit 1: from", "");
+      type("Visit 1: until", "");
+      type("Visit 2: from", from);
+      type("Visit 2: until", until);
+      send();
+
+      await summary();
+      expect(describedBy(`Visit 2: ${control}`)).toContain(message);
+      expect(describedBy("What is the problem?")).toContain("Too short.");
+    },
+  );
+
+  it("does not report a past visit when a danger is ticked", async () => {
+    await renderForm([refusal({ description: ["Too short."] })]);
+    fill();
+    fireEvent.click(box("Fire, smoke"));
+    type("Visit 1: from", "2029-12-31T09:00");
+    type("Visit 1: until", "2029-12-31T11:00");
+    send();
+
+    await summary();
+    expect(screen.queryByText("A visit must end in the future.")).toBeNull();
+  });
+
+  it("puts the advice about a slow send below the button", async () => {
+    await renderForm([held().answer]);
+    fill();
+    vi.useFakeTimers();
+    send();
+    await wait(10_500);
+
+    const button = screen.getByRole("button", { name: "Sending…" });
+    expect(
+      button.compareDocumentPosition(screen.getByText(SLOW)) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
   it("fails at once without a connection, instead of waiting", async () => {

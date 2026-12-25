@@ -12,7 +12,7 @@ apps/mobile ─┘        @abriz/types (contract)
 
 - `src/modules/<feature>`: one Nest module per feature.
 - `src/shared/<entity>`: code several features need. Create it when the first case appears.
-- `src/infrastructure/<concern>`: auth, errors, GraphQL, logging, Prisma, validation. No business logic.
+- `src/infrastructure/<concern>`: AI, auth, errors, GraphQL, logging, Prisma, validation. No business logic.
 - `src/config`: validated environment.
 
 Imports only go down this list, and `src/config` may be used anywhere.
@@ -34,6 +34,34 @@ A `DateTime` input needs a UTC offset or `Z`, and its `Date` field needs `@IsDat
 - **A submit can be repeated.** The form sends a `submissionId`. The stored one is derived from it and the whole content. The same form returns the first request, also when two submits arrive at the same moment. Changed content is a new request that the rules check again.
 - **A failed submit leaves one log line** with the submission, unit and user id, the rule ids and the error code. `submissionId` is the id from the form, `storedSubmissionId` the one in the database.
 - **History and logs hold no tenant text.** Activity notes contain rule ids and enum values only. Unexpected database errors are replaced before they reach the exception filter, because their message can quote the row.
+
+### AI triage
+
+Gemini assesses every request for the manager. `AiClient` in `src/infrastructure/ai` makes one call per attempt. The worker in `modules/maintenance-request/worker` does the rest.
+
+- **The queue is a table.** The submit writes the request and its `scheduled_tasks` row in one transaction. The worker runs inside the backend and starts when the server listens, so tests and scripts never run it. Several processes can run at once.
+- **A claim is a short transaction** that raises `attempts` and sets `locked_until` to two minutes ahead. The AI call happens outside any transaction and ends after 45 seconds. A process that dies leaves the claim, and another one takes it over when the lock ends. An orderly stop releases it at once.
+- **Tenants take turns.** First and quick attempts come before hourly ones. Then the request goes first whose tenant sent the fewest requests in the 24 hours before it.
+- **The result is a second transaction.** It locks the request row and checks that `attempts`, the round and the status are still those of the claim. A late answer is dropped.
+- **Nothing gets stuck.** Every request gets a result, or a `reviewReason` that the manager sees. Once a minute the worker adds a task to requests that have none. The retries depend on the failure:
+
+  | Failure                         | Quick attempts          | Then                                                  |
+  | ------------------------------- | ----------------------- | ----------------------------------------------------- |
+  | Network, timeout, 408, 429, 5xx | 3, after 30 s and 2 min | `AI_UNAVAILABLE`, then hourly, 24 times               |
+  | Other 4xx                       | 1                       | `AI_UNAVAILABLE`, then hourly, 24 times               |
+  | No `GEMINI_API_KEY`             | 1, without a call       | `AI_NOT_CONFIGURED`, then hourly until there is a key |
+  | Invalid output                  | 3                       | `AI_INVALID_OUTPUT`, end                              |
+  | Refused                         | 1                       | `AI_REFUSED`, end                                     |
+  | Process died 3 times            | none                    | `AI_UNAVAILABLE`, then hourly, 24 times               |
+
+- **An hourly attempt is silent** when it fails for the same reason: no activity and no new `updatedAt`. A later success replaces the reason and can still raise an emergency. A request that no longer waits for triage gets no attempt.
+- **A rule beats the AI.** `decideTriage` looks at the fired rules first, so an answer can raise a request to `EMERGENCY` but never lower one.
+- **Retry and lock times use the database clock, in SQL**, because the clocks of the servers can differ.
+- **Every database session runs in UTC.** `PrismaService` sets it, because Prisma's adapter reads and writes times as if it were so. Without it, times are hours off from `now()` when the PostgreSQL server uses another zone.
+- **Data sent to Google** is the description, the ticked hazards and the answered questions, with storage switched off. A tenant can still type personal data into the description. Only managers see text written by the AI.
+- **No server variable can redirect or print that data.** The address of Google is fixed in `AiClient`, and `ai.config.ts` removes `GOOGLE_GENAI_DEBUG`. Logs hold ids, the kind of failure and the HTTP status.
+
+A later feature that lets a person assess a request has to lock the request row first and set `completed_at` on its open triage task in the same transaction. Otherwise an hourly attempt can overwrite the category, because a rule emergency keeps its status and still waits for triage.
 
 ## What comes from VITALsync, and what differs
 

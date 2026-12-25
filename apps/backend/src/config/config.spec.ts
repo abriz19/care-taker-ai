@@ -1,3 +1,4 @@
+import { aiConfig } from "./ai.config";
 import { appConfig } from "./app.config";
 import { databaseConfig } from "./database.config";
 
@@ -37,5 +38,19 @@ describe("configuration", () => {
 
   it("names DATABASE_URL when it is missing", () => {
     expect(() => databaseConfig()).toThrow(/DATABASE_URL/);
+  });
+
+  it("turns AI off without a key, and has a default model", () => {
+    process.env.GEMINI_API_KEY = " ";
+    process.env.GEMINI_MODEL = "";
+
+    expect(aiConfig()).toEqual({ apiKey: "", model: "gemini-3.8-flash" });
+  });
+
+  it("reads the AI key and model", () => {
+    process.env.GEMINI_API_KEY = " key ";
+    process.env.GEMINI_MODEL = "other-model";
+
+    expect(aiConfig()).toEqual({ apiKey: "key", model: "other-model" });
   });
 });

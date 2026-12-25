@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
 
 import type { TenantRequestFieldsFragment } from "@abriz/types";
 
@@ -11,31 +10,23 @@ import { SafetyGuidanceList } from "./SafetyGuidanceList";
 export function EmergencyResult({
   request,
   visitsHeldBack,
+  hasChanged,
 }: {
   request: TenantRequestFieldsFragment;
   visitsHeldBack: boolean;
+  /** The form was changed after it was sent. */
+  hasChanged: boolean;
 }) {
-  const guidanceRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    window.scrollTo(0, 0);
-    guidanceRef.current?.focus({ preventScroll: true });
-  }, []);
-
   return (
     <>
-      <div
-        ref={guidanceRef}
-        tabIndex={-1}
-        role="region"
-        aria-labelledby="emergency-title"
-        className="space-y-3"
-      >
-        <h1 id="emergency-title" className="text-2xl font-bold text-red-800">
-          Emergency: read this now
-        </h1>
-        <SafetyGuidanceList guidance={request.safetyGuidance} />
-      </div>
+      <SafetyGuidanceList guidance={request.safetyGuidance} headingAs="h1" />
+      {hasChanged && (
+        <p className="font-semibold text-red-800">
+          What you changed after pressing Send was not sent. If you added a
+          danger, tell the emergency service about it, or report it in a new
+          request.
+        </p>
+      )}
       {visitsHeldBack && (
         <p>No visit times were saved, because one of them was unfinished.</p>
       )}

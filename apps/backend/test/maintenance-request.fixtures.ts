@@ -6,6 +6,7 @@ import { generateKeyPair, SignJWT, type KeyLike } from "jose";
 import request from "supertest";
 import type { App } from "supertest/types";
 
+import { AiClient } from "@infrastructure/ai";
 import { FIREBASE_JWKS } from "@infrastructure/auth";
 import { PrismaService } from "@infrastructure/prisma";
 import { AppModule, configureApp } from "../src/app";
@@ -85,9 +86,13 @@ export const inputFor = (unitId: string, change: object = {}) => ({
 
 /**
  * The real application against the test database, with helpers that only ever
- * remove the rows of the accounts they created.
+ * remove the rows of the accounts they created. The triage worker stays off,
+ * because the app does not listen.
  */
-export function createHarness(logger: LoggerService | false = false) {
+export function createHarness(
+  logger: LoggerService | false = false,
+  ai?: AiClient,
+) {
   const uids: string[] = [];
   let app: INestApplication<App>;
   let prisma: PrismaService;
@@ -103,10 +108,11 @@ export function createHarness(logger: LoggerService | false = false) {
     const keys = await generateKeyPair("RS256");
     privateKey = keys.privateKey;
 
-    const module = await Test.createTestingModule({ imports: [AppModule] })
+    const builder = Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FIREBASE_JWKS)
-      .useValue(() => Promise.resolve(keys.publicKey))
-      .compile();
+      .useValue(() => Promise.resolve(keys.publicKey));
+    if (ai) builder.overrideProvider(AiClient).useValue(ai);
+    const module = await builder.compile();
 
     app = module.createNestApplication({ logger });
     configureApp(app);

@@ -42,6 +42,7 @@ const request: ManagedRequestFieldsFragment = {
     propertyAddress: "1 Test Street",
   },
   visitWindows: [],
+  clarifications: [],
   activities: [
     {
       id: "activity-1",
@@ -71,6 +72,41 @@ const page = (totalCount: number, items = [request]) => ({
 });
 
 const sentVariables = () => fake.request.mock.calls[0]?.[1] as unknown;
+
+const triage: NonNullable<ManagedRequestFieldsFragment["triage"]> = {
+  category: "PLUMBING",
+  urgency: "ROUTINE",
+  hazards: ["FLOODING"],
+  suspectedCause: "A worn tap washer.",
+  safetyConcerns: ["Water on the floor."],
+  confidence: "MEDIUM",
+  questions: ["Is the water still running?"],
+  createdAt: "2030-01-01T09:05:00.000Z",
+};
+/** An assessed request on which no rule fired. */
+const assessed: ManagedRequestFieldsFragment = {
+  ...request,
+  status: "READY_FOR_DISPATCH",
+  urgency: "ROUTINE",
+  category: "PLUMBING",
+  hazards: [],
+  safetyRules: [],
+  triage,
+  activities: [],
+};
+const showRequest = async (change: Partial<ManagedRequestFieldsFragment>) => {
+  fake.request.mockResolvedValue({
+    managedMaintenanceRequest: { ...assessed, ...change },
+  });
+  renderWithClient(<ManagedRequestDetail id="request-1" />);
+  await screen.findByText("Smoke in the kitchen.");
+};
+const suggestion = () =>
+  screen.queryByRole("region", { name: "AI suggestion" });
+const needsReview = () =>
+  screen.queryByRole("region", { name: "Needs review" });
+const RUNNING =
+  "The AI assessment is still running. Reload the page to see it.";
 
 describe("the manager's requests", () => {
   beforeEach(() => {
@@ -247,6 +283,242 @@ describe("the manager's requests", () => {
         .getAllByRole("listitem")
         .some((item) => /2030.+ to .+2030/.test(item.textContent ?? "")),
     ).toBe(true);
+  });
+
+  it("shows the whole AI result, marked as a suggestion", async () => {
+    await showRequest({});
+
+    const text = suggestion()?.textContent;
+    for (const part of [
+      "Made by AI",
+      "Suggested categoryPlumbing",
+      "Suggested urgencyRoutine",
+      "ConfidenceMedium",
+      "A worn tap washer.",
+      "Water on the floor.",
+      "Flooding",
+      "Is the water still running?",
+    ]) {
+      expect(text).toContain(part);
+    }
+    expect(needsReview()).toBeNull();
+    expect(screen.queryByText(RUNNING)).toBeNull();
+  });
+
+  it.each([
+    [
+      "EMERGENCY",
+      "Nobody asks the tenant these. Ask them yourself when you call.",
+    ],
+    [
+      "NEEDS_INFORMATION",
+      "Chosen, but not asked yet: the tenant has not seen them.",
+    ],
+    ["TRIAGING", "The tenant has not been asked these."],
+    ["READY_FOR_DISPATCH", "The tenant has not been asked these."],
+  ] as const)(
+    "shows the AI's questions while %s, with who asks them",
+    async (status, note) => {
+      // The API has no clarification for a question that nobody asks.
+      await showRequest({ status });
+
+      const text = suggestion()?.textContent;
+      expect(text).toContain(note);
+      expect(text).toContain("Is the water still running?");
+      expect(text).not.toContain("None chosen.");
+    },
+  );
+
+  it("shows a question once, also when it is waiting for an answer", async () => {
+    await showRequest({
+      status: "NEEDS_INFORMATION",
+      clarifications: [
+        {
+          id: "question-1",
+          question: "Is the water still running?",
+          kind: "YES_NO",
+          answer: null,
+        },
+      ],
+    });
+
+    expect(screen.getAllByText("Is the water still running?")).toHaveLength(1);
+  });
+
+  it("says when the AI named nothing and chose no question", async () => {
+    await showRequest({
+      triage: { ...triage, hazards: [], safetyConcerns: [], questions: [] },
+    });
+
+    const text = suggestion()?.textContent;
+    expect(text).toContain("None named.");
+    expect(text).toContain("Dangers the AI sawNone.");
+    expect(text).toContain("None chosen.");
+  });
+
+  it("keeps a rule's emergency apart from a lower AI urgency", async () => {
+    await showRequest({
+      status: "EMERGENCY",
+      urgency: "EMERGENCY",
+      safetyRules: ["FIRE_OR_SMOKE"],
+    });
+
+    const top = screen.getByText("Urgency").nextElementSibling;
+    expect(top?.textContent).toBe("Emergency");
+    expect(suggestion()?.textContent).toContain("Suggested urgencyRoutine");
+    expect(suggestion()?.textContent).toContain(
+      "A safety rule fired, so this request stays an emergency.",
+    );
+  });
+
+  const HOURLY =
+    "It is tried again every hour for about a day. If there is still no suggestion after that, assess the request yourself.";
+  const ONCE_SET_UP =
+    "It is tried again once AI is set up. If you cannot wait, assess the request yourself.";
+  const FINAL = "Please assess this request yourself.";
+
+  it.each([
+    ["AI_NOT_CONFIGURED", "AI is not set up.", ONCE_SET_UP],
+    ["AI_UNAVAILABLE", "The AI service was not available.", HOURLY],
+    ["AI_REFUSED", "The AI declined to assess it.", FINAL],
+    [
+      "AI_INVALID_OUTPUT",
+      "The AI gave an answer that could not be used.",
+      FINAL,
+    ],
+    ["A_NEW_REASON", "Other (A_NEW_REASON).", FINAL],
+  ])(
+    "says why there is no assessment and what comes next: %s",
+    async (reason, words, next) => {
+      await showRequest({
+        status: "TRIAGING",
+        urgency: null,
+        category: null,
+        triage: null,
+        reviewReason: reason as ManagedRequestFieldsFragment["reviewReason"],
+      });
+
+      expect(needsReview()?.textContent).toBe(
+        `Needs review${words} There is no AI suggestion.${next}`,
+      );
+      expect(suggestion()).toBeNull();
+      expect(screen.queryByText(RUNNING)).toBeNull();
+    },
+  );
+
+  it("asks for a person's check when the AI is not sure", async () => {
+    await showRequest({
+      status: "TRIAGING",
+      reviewReason: "LOW_CONFIDENCE",
+      triage: { ...triage, confidence: "LOW" },
+    });
+
+    expect(needsReview()?.textContent).toBe(
+      `Needs reviewThe AI is not sure. Treat the AI suggestion below with care.${FINAL}`,
+    );
+    expect(suggestion()?.textContent).toContain("ConfidenceLow");
+  });
+
+  it.each(["SUBMITTED", "TRIAGING", "EMERGENCY"] as const)(
+    "says that the assessment is still running while %s",
+    async (status) => {
+      await showRequest({ status, triage: null });
+
+      expect(screen.getByText(RUNNING)).toBeTruthy();
+      expect(suggestion()).toBeNull();
+    },
+  );
+
+  it("names values of an AI result that it does not know", async () => {
+    await showRequest({
+      triage: {
+        ...triage,
+        category: "GARDEN" as typeof triage.category,
+        confidence: "NONE" as typeof triage.confidence,
+      },
+    });
+
+    expect(suggestion()?.textContent).toContain("Other (GARDEN)");
+    expect(suggestion()?.textContent).toContain("Other (NONE)");
+  });
+
+  it("puts the reasons of the history into plain words", async () => {
+    const entry = (
+      type: "TRIAGE_FAILED" | "TRIAGE_COMPLETED",
+      note: string,
+    ) => ({
+      id: type,
+      type,
+      byUser: false,
+      note,
+      createdAt: "2030-01-01T09:00:00.000Z",
+    });
+    await showRequest({
+      activities: [
+        entry("TRIAGE_FAILED", "AI_NOT_CONFIGURED"),
+        entry("TRIAGE_COMPLETED", "LOW_CONFIDENCE"),
+      ],
+    });
+
+    expect(screen.getByText("AI is not set up")).toBeTruthy();
+    expect(screen.getByText("The AI is not sure")).toBeTruthy();
+  });
+
+  it("marks requests that need review, and only those", async () => {
+    fake.request.mockResolvedValue(
+      page(2, [
+        { ...request, reviewReason: "AI_REFUSED" },
+        { ...request, id: "request-2", reviewReason: null },
+      ]),
+    );
+    renderWithClient(<ManagedRequestList />);
+
+    const links = await screen.findAllByRole("link");
+    expect(links[0]?.textContent).toContain(
+      "Needs review: The AI declined to assess it",
+    );
+    expect(links[1]?.textContent).not.toContain("Needs review");
+  });
+
+  it("asks for the requests that need review when the URL says so", async () => {
+    fake.search = "needsReview=true&page=2";
+    fake.request.mockResolvedValue(page(30));
+    renderWithClient(<ManagedRequestList />);
+
+    const previous = await screen.findByRole("link", { name: "Previous page" });
+    expect(previous.getAttribute("href")).toBe("/manage?needsReview=true");
+    expect(sentVariables()).toEqual({
+      filter: { status: null, urgency: null, needsReview: true },
+      page: 2,
+    });
+    expect(
+      screen.getByLabelText<HTMLInputElement>("Needs review").checked,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["urgency=URGENT&page=2", "/manage?urgency=URGENT&needsReview=true"],
+    ["urgency=URGENT&needsReview=true", "/manage?urgency=URGENT"],
+  ])("switches the review filter from %j", (search, href) => {
+    fake.search = search;
+    fake.request.mockResolvedValue(page(1));
+    renderWithClient(<ManagedRequestList />);
+    fireEvent.click(screen.getByLabelText("Needs review"));
+
+    expect(fake.replace).toHaveBeenCalledWith(href);
+  });
+
+  it("says that a mistyped address leads nowhere, in plain words", async () => {
+    fake.request.mockRejectedValue(
+      new ApiError("request", "Validation failed (uuid is expected)"),
+    );
+    renderWithClient(<ManagedRequestDetail id="nonsense" />);
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "This address does not lead to a request.",
+      ),
+    );
   });
 
   it("takes filters and page along to a request", async () => {

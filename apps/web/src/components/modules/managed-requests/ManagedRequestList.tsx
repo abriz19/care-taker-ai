@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
+import { Checkbox } from "~/components/ui/Checkbox";
 import { Field } from "~/components/ui/Field";
 import { Select } from "~/components/ui/Select";
 import { filterQuery, listUrl, parseFilters, type Filters } from "./filters";
 import {
   CATEGORY_LABELS,
   formatDateTime,
+  labelOf,
+  REVIEW_REASON_LABELS,
   STATUS_LABELS,
   URGENCY_LABELS,
 } from "./labels";
@@ -80,6 +83,16 @@ export function ManagedRequestList() {
           value={filters.urgency}
           onChange={(value) => filterBy("urgency", value)}
         />
+        <div className="w-full">
+          <Field label="Needs review">
+            <Checkbox
+              checked={filters.needsReview}
+              onChange={(event) =>
+                filterBy("needsReview", event.target.checked ? "true" : "")
+              }
+            />
+          </Field>
+        </div>
       </div>
 
       <LoadFailed message={error?.message} onRetry={() => void refetch()} />
@@ -92,7 +105,7 @@ export function ManagedRequestList() {
         <>
           {page.totalCount === 0 && (
             <p>
-              {filters.status || filters.urgency
+              {filters.status || filters.urgency || filters.needsReview
                 ? "No request matches these filters."
                 : "No requests yet."}
             </p>
@@ -120,18 +133,24 @@ export function ManagedRequestList() {
                           : "block font-semibold"
                       }
                     >
-                      {STATUS_LABELS[request.status]} ·{" "}
+                      {labelOf(STATUS_LABELS, request.status)} ·{" "}
                       {request.urgency
-                        ? `Urgency: ${URGENCY_LABELS[request.urgency]}`
+                        ? `Urgency: ${labelOf(URGENCY_LABELS, request.urgency)}`
                         : "Urgency not assessed"}
                     </span>
+                    {request.reviewReason && (
+                      <span className="block text-sm font-semibold text-amber-800">
+                        Needs review:{" "}
+                        {labelOf(REVIEW_REASON_LABELS, request.reviewReason)}
+                      </span>
+                    )}
                     <span className="line-clamp-2 break-words">
                       {request.description}
                     </span>
                     <span className="block text-sm text-slate-600">
                       {request.unit.label}, {request.unit.propertyName}
                       {request.category &&
-                        ` · ${CATEGORY_LABELS[request.category]}`}{" "}
+                        ` · ${labelOf(CATEGORY_LABELS, request.category)}`}{" "}
                       · {formatDateTime(request.createdAt)}
                     </span>
                   </Link>

@@ -1,8 +1,10 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -30,6 +32,7 @@ import {
   type VisitRow,
 } from "./form-data";
 import { HAZARD_CHOICES } from "./labels";
+import { SavedNotice } from "./SavedNotice";
 import { useSubmitRequest, type SubmitAnswer } from "./use-tenant-requests";
 
 type Errors = Record<string, string>;
@@ -37,6 +40,8 @@ type Errors = Record<string, string>;
 interface Failure {
   heading: string;
   message?: string;
+  /** What was sent, as text. Not there when the form held the send back. */
+  sent?: string;
 }
 
 const SLOW_AFTER = 10_000;
@@ -68,19 +73,11 @@ const sortKey = (name: string) => {
 
 /** Error fields shown at a control; the rest is listed with the failure. */
 const isShownAtControl = (name: string, visits: number, units: number) => {
-  const [, row] = /^visitWindows\.(\d+)\.(?:startsAt|endsAt)$/.exec(name) ?? [];
+  const [, row] = VISIT_FIELD.exec(name) ?? [];
   if (row !== undefined) return Number(row) < visits;
   if (name === "unitId") return units > 1;
 
-  return [
-    "reportedHazards",
-    "description",
-    "visitWindows",
-    "accessInstructions",
-    "contactName",
-    "contactPhone",
-    "contactEmail",
-  ].includes(name);
+  return FIELD_ORDER.includes(name);
 };
 
 function Group({
@@ -117,17 +114,19 @@ function Group({
 }
 
 /**
- * Why the request was not sent, above the fields. Always there, so that screen
- * readers announce what appears in it.
+ * Why the request was not sent, and that it is saved after all, above the fields.
+ * Always there, so that screen readers announce what appears in it.
  */
-function FailureSummary({
+function SendSummary({
   ref,
+  saved,
   failure,
   errors,
   isAtControl,
   onSelect,
 }: {
   ref: RefObject<HTMLDivElement | null>;
+  saved: { id: string; advice: string } | undefined;
   failure: Failure | null;
   errors: Errors;
   isAtControl: (name: string) => boolean;
@@ -142,14 +141,10 @@ function FailureSummary({
       ref={ref}
       role="alert"
       tabIndex={-1}
-      className={
-        failure
-          ? "space-y-2 rounded-lg border-2 border-red-700 bg-white p-4 text-red-700"
-          : undefined
-      }
+      className={failure || saved ? "space-y-4" : undefined}
     >
       {failure && (
-        <>
+        <div className="space-y-2 rounded-lg border-2 border-red-700 bg-white p-4 text-red-700">
           <p className="font-semibold">{failure.heading}</p>
           {failure.message && <p>{failure.message}</p>}
           {listed.length > 0 && (
@@ -183,10 +178,33 @@ function FailureSummary({
               })}
             </ul>
           )}
-        </>
+        </div>
+      )}
+      {saved && (
+        <SavedNotice requestId={saved.id}>
+          <p>{saved.advice}</p>
+        </SavedNotice>
       )}
     </div>
   );
+}
+
+/** What to do about a form beside a saved request. */
+function savedAdvice(
+  content: string,
+  saved: string,
+  sending: string | undefined,
+): string {
+  if (content === saved) {
+    return "What is in the form has reached us. You do not need to send it again.";
+  }
+  if (sending === undefined) {
+    return "You changed the form since. Send it to report this too.";
+  }
+
+  return content === sending
+    ? "You changed the form since. It is being sent now."
+    : "A report is being sent without what you changed after pressing Send. Send that afterwards.";
 }
 
 /** For a control whose error is the group's, not its own. */
@@ -196,11 +214,17 @@ const invalidBy = (errorId: string | undefined) =>
 export function RequestForm({
   units,
   noticeRef,
+  saved,
+  contentRef,
   onAnswer,
 }: {
   units: UnitFieldsFragment[];
   /** The page's emergency notice, which a failure brings into view. */
   noticeRef: RefObject<HTMLElement | null>;
+  /** An answer that came after giving up: what it sent is stored. */
+  saved: SubmitAnswer | undefined;
+  /** Kept up to date with what the form would send. */
+  contentRef: RefObject<string>;
   onAnswer: (answer: SubmitAnswer) => void;
 }) {
   // The same for every attempt, so the backend can tell a repeat.
@@ -209,7 +233,7 @@ export function RequestForm({
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<Failure | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
-  const failureRef = useRef<HTMLDivElement>(null);
+  const summaryRef = useRef<HTMLDivElement>(null);
   const slowRef = useRef<HTMLDivElement>(null);
   const nextVisitKey = useRef(1);
   const visitToFocus = useRef<number | null>(null);
@@ -217,28 +241,58 @@ export function RequestForm({
   const onlyUnit = units.length === 1 ? units[0] : undefined;
   const unitId = onlyUnit?.id ?? values.unitId;
   const isDangerTicked = values.hazards.length > 0;
+  // As text, to see changes. A date that the browser reports as badInput is not
+  // in it, so half a visit time alone is no change.
+  const content = JSON.stringify(
+    toSubmission(values, submissionId, unitId, () => false).input,
+  );
+  // Before any answer can arrive that has to compare it.
+  useLayoutEffect(() => {
+    contentRef.current = content;
+  }, [content, contentRef]);
+  // Only exactly what is saved is held back: a danger or a correction goes out.
+  const isSavedInForm = saved?.content === content;
 
   const submit = useSubmitRequest({
-    onAnswer,
+    onAnswer: (answer) => {
+      // Out of date now: an earlier failure to send this very content and, when
+      // the form holds it, one of a send that the form itself held back.
+      const isInForm = contentRef.current === answer.content;
+      setFailure((current) =>
+        current &&
+        (current.sent === answer.content || (isInForm && !current.sent))
+          ? null
+          : current,
+      );
+      if (isInForm) clearErrors("reportedHazards");
+      onAnswer(answer);
+    },
     onError: (error, submission) => {
       const { kind, fieldErrors, message } = toApiError(error);
+      const sent = submission.content;
       if (Object.keys(fieldErrors).length > 0) {
         setErrors(toFormErrors(fieldErrors, submission, values.visits));
-        setFailure({ ...NOT_SENT });
-      } else if (kind === "network") {
-        setFailure({ heading: UNCONFIRMED, message });
+        setFailure({ ...NOT_SENT, sent });
+      } else if (kind === "network" || kind === "server") {
+        setFailure({ heading: UNCONFIRMED, message, sent });
       } else {
-        setFailure({ ...NOT_SENT, message });
+        setFailure({ ...NOT_SENT, message, sent });
       }
     },
   });
 
+  const showSummary = useCallback(() => {
+    noticeRef.current?.scrollIntoView?.({ block: "start" });
+    summaryRef.current?.focus({ preventScroll: true });
+  }, [noticeRef]);
   // Each attempt that fails sets a new object, also with the same words.
   useEffect(() => {
-    if (!failure) return;
-    noticeRef.current?.scrollIntoView?.({ block: "start" });
-    failureRef.current?.focus({ preventScroll: true });
-  }, [failure, noticeRef]);
+    if (failure) showSummary();
+  }, [failure, showSummary]);
+  // Apart from the failure, whose removal at the next send must not move the page.
+  useEffect(() => {
+    if (saved) showSummary();
+  }, [saved, showSummary]);
 
   const { isPending, submittedAt } = submit;
   const [slowAttempt, setSlowAttempt] = useState<number>();
@@ -325,7 +379,7 @@ export function RequestForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submit.isPending) return;
+    if (submit.isPending || isSavedInForm) return;
     const form = event.currentTarget;
 
     const missing: Errors = {
@@ -350,8 +404,16 @@ export function RequestForm({
 
         return control instanceof HTMLInputElement && control.validity.badInput;
       });
-    submit.mutate(toSubmission(values, submissionId, unitId, isHalfTyped));
+    submit.mutate({
+      ...toSubmission(values, submissionId, unitId, isHalfTyped),
+      content,
+    });
   };
+
+  const sending =
+    submit.isPending && submit.variables.content !== saved?.content
+      ? submit.variables.content
+      : undefined;
 
   const textField = (
     name: "contactName" | "contactPhone" | "contactEmail",
@@ -381,8 +443,14 @@ export function RequestForm({
       onSubmit={handleSubmit}
       className="space-y-6"
     >
-      <FailureSummary
-        ref={failureRef}
+      <SendSummary
+        ref={summaryRef}
+        saved={
+          saved && {
+            id: saved.request.id,
+            advice: savedAdvice(content, saved.content, sending),
+          }
+        }
         failure={failure}
         errors={errors}
         isAtControl={(name) =>
@@ -550,6 +618,14 @@ export function RequestForm({
       {textField("contactPhone", "Phone number", "tel", "tel")}
       {textField("contactEmail", "Email address (optional)", "email", "email")}
 
+      <Button
+        type="submit"
+        className="w-full"
+        disabled={submit.isPending || isSavedInForm}
+      >
+        {submit.isPending ? "Sending…" : "Send request"}
+      </Button>
+      {/* Below the button, so that it does not push the button out of view. */}
       <div ref={slowRef} role="status">
         {isSlow && (
           <div className="space-y-3">
@@ -558,13 +634,6 @@ export function RequestForm({
           </div>
         )}
       </div>
-      <Button
-        type="submit"
-        className="w-full"
-        disabled={submit.isPending || submit.isSuccess}
-      >
-        {submit.isPending ? "Sending…" : "Send request"}
-      </Button>
     </form>
   );
 }

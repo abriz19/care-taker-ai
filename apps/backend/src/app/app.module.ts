@@ -4,6 +4,7 @@ import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { CqrsModule } from "@nestjs/cqrs";
 
 import { CONFIGS } from "@config";
+import { AiModule } from "@infrastructure/ai";
 import { AuthModule, FirebaseGuard } from "@infrastructure/auth";
 import { AllExceptionsFilter } from "@infrastructure/errors";
 import { GraphQLModule } from "@infrastructure/graphql";
@@ -17,6 +18,7 @@ import { MODULES } from "../modules";
     GraphQLModule,
     PrismaModule,
     AuthModule,
+    AiModule,
     ...MODULES,
   ],
   providers: [

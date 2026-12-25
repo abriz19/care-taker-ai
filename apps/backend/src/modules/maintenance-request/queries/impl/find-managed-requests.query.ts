@@ -5,7 +5,12 @@ import type { AuthUser } from "@infrastructure/auth";
 import type { ManagedRequestPage } from "../../services/managed-request";
 
 export interface FindManagedRequestsPayload {
-  filter?: { status?: RequestStatus | null; urgency?: Urgency | null } | null;
+  filter?: {
+    status?: RequestStatus | null;
+    urgency?: Urgency | null;
+    /** True for requests with a review reason, false for those without. */
+    needsReview?: boolean | null;
+  } | null;
   /** Starts at 1. */
   page: number;
 }
