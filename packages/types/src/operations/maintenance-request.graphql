@@ -1,0 +1,124 @@
+fragment UnitFields on Unit {
+  id
+  label
+  propertyName
+  propertyAddress
+}
+
+fragment TenantRequestFields on TenantMaintenanceRequest {
+  id
+  status
+  description
+  permissionToEnter
+  accessInstructions
+  contactName
+  contactPhone
+  contactEmail
+  createdAt
+  updatedAt
+  unit {
+    ...UnitFields
+  }
+  visitWindows {
+    startsAt
+    endsAt
+  }
+  safetyGuidance {
+    title
+    steps
+  }
+}
+
+fragment ManagedRequestFields on ManagedMaintenanceRequest {
+  id
+  status
+  urgency
+  category
+  hazards
+  safetyRules
+  description
+  permissionToEnter
+  accessInstructions
+  contactName
+  contactPhone
+  contactEmail
+  createdAt
+  updatedAt
+  unit {
+    ...UnitFields
+  }
+  visitWindows {
+    startsAt
+    endsAt
+  }
+  activities {
+    id
+    type
+    byUser
+    fromStatus
+    toStatus
+    note
+    createdAt
+  }
+}
+
+query MyUnits {
+  myUnits {
+    ...UnitFields
+  }
+}
+
+query MyMaintenanceRequests {
+  myMaintenanceRequests {
+    id
+    status
+    description
+    createdAt
+    unit {
+      ...UnitFields
+    }
+  }
+}
+
+query MyMaintenanceRequest($id: ID!) {
+  myMaintenanceRequest(id: $id) {
+    ...TenantRequestFields
+  }
+}
+
+query MyMaintenanceRequestStatus($id: ID!) {
+  myMaintenanceRequest(id: $id) {
+    id
+    status
+    updatedAt
+  }
+}
+
+query ManagedMaintenanceRequests($filter: ManagedRequestFilter, $page: Int!) {
+  managedMaintenanceRequests(filter: $filter, page: $page) {
+    totalCount
+    items {
+      id
+      status
+      urgency
+      category
+      description
+      createdAt
+      unit {
+        ...UnitFields
+      }
+    }
+  }
+}
+
+query ManagedMaintenanceRequest($id: ID!) {
+  managedMaintenanceRequest(id: $id) {
+    ...ManagedRequestFields
+  }
+}
+
+mutation SubmitMaintenanceRequest($input: SubmitMaintenanceRequestInput!) {
+  submitMaintenanceRequest(input: $input) {
+    ...TenantRequestFields
+  }
+}

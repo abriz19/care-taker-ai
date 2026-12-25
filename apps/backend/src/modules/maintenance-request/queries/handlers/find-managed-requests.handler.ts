@@ -1,0 +1,55 @@
+import { QueryHandler, type IQueryHandler } from "@nestjs/cqrs";
+import { UserRole, type Prisma } from "@prisma/client";
+
+import { PrismaService } from "@infrastructure/prisma";
+import { UserAccessService } from "@shared/user";
+import {
+  MANAGED_SUMMARY_SELECT,
+  toManagedSummary,
+  type ManagedRequestPage,
+} from "../../services/managed-request";
+import { FindManagedRequestsQuery } from "../impl/find-managed-requests.query";
+
+const PAGE_SIZE = 25;
+
+@QueryHandler(FindManagedRequestsQuery)
+export class FindManagedRequestsHandler implements IQueryHandler<FindManagedRequestsQuery> {
+  constructor(
+    private readonly prismaService: PrismaService,
+    private readonly userAccess: UserAccessService,
+  ) {}
+
+  async execute({
+    user,
+    payload: { filter, page },
+  }: FindManagedRequestsQuery): Promise<ManagedRequestPage> {
+    const managerId = await this.userAccess.requireRole(
+      user,
+      UserRole.PROPERTY_MANAGER,
+    );
+    const where: Prisma.MaintenanceRequestWhereInput = {
+      unit: { property: { managerId } },
+      // An explicit null means "no filter", not "is empty".
+      status: filter?.status ?? undefined,
+      urgency: filter?.urgency ?? undefined,
+    };
+    const [rows, totalCount] = await Promise.all([
+      this.prismaService.maintenanceRequest.findMany({
+        where,
+        select: MANAGED_SUMMARY_SELECT,
+        // Emergencies first: both enums are declared in sort order.
+        orderBy: [
+          { status: "asc" },
+          { urgency: { sort: "asc", nulls: "last" } },
+          { createdAt: "desc" },
+          { id: "asc" },
+        ],
+        skip: (page - 1) * PAGE_SIZE,
+        take: PAGE_SIZE,
+      }),
+      this.prismaService.maintenanceRequest.count({ where }),
+    ]);
+
+    return { items: rows.map(toManagedSummary), totalCount };
+  }
+}

@@ -1,0 +1,77 @@
+import { Injectable } from "@nestjs/common";
+import { RequestStatus, type Prisma } from "@prisma/client";
+
+import { PrismaService } from "@infrastructure/prisma";
+import { guidanceFor, type SafetyGuidance } from "../domain";
+import { rentedBy, toUnitView, UNIT_SELECT, type UnitView } from "./unit-view";
+
+const LIST_SIZE = 50;
+
+const TENANT_REQUEST_SELECT = {
+  id: true,
+  status: true,
+  description: true,
+  permissionToEnter: true,
+  accessInstructions: true,
+  contactName: true,
+  contactPhone: true,
+  contactEmail: true,
+  hazards: true,
+  createdAt: true,
+  updatedAt: true,
+  unit: { select: UNIT_SELECT },
+  visitWindows: {
+    select: { startsAt: true, endsAt: true },
+    orderBy: [{ startsAt: "asc" }, { endsAt: "asc" }],
+  },
+} satisfies Prisma.MaintenanceRequestSelect;
+
+type TenantRequestRow = Prisma.MaintenanceRequestGetPayload<{
+  select: typeof TENANT_REQUEST_SELECT;
+}>;
+
+export type TenantRequest = Omit<TenantRequestRow, "hazards" | "unit"> & {
+  unit: UnitView;
+  safetyGuidance: SafetyGuidance[];
+};
+
+const toTenantRequest = ({
+  hazards,
+  unit,
+  ...request
+}: TenantRequestRow): TenantRequest => ({
+  ...request,
+  unit: toUnitView(unit),
+  safetyGuidance:
+    request.status === RequestStatus.EMERGENCY ? guidanceFor(hazards) : [],
+});
+
+/** Reads a tenant's own requests, for units they still rent. */
+@Injectable()
+export class TenantRequestService {
+  constructor(private readonly prismaService: PrismaService) {}
+
+  async find(
+    tenantUserId: string,
+    key: { id: string } | { submissionId: string },
+    client: Prisma.TransactionClient = this.prismaService,
+  ): Promise<TenantRequest | null> {
+    const row = await client.maintenanceRequest.findFirst({
+      where: { ...key, tenantUserId, unit: rentedBy(tenantUserId) },
+      select: TENANT_REQUEST_SELECT,
+    });
+
+    return row && toTenantRequest(row);
+  }
+
+  async list(tenantUserId: string): Promise<TenantRequest[]> {
+    const rows = await this.prismaService.maintenanceRequest.findMany({
+      where: { tenantUserId, unit: rentedBy(tenantUserId) },
+      select: TENANT_REQUEST_SELECT,
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      take: LIST_SIZE,
+    });
+
+    return rows.map(toTenantRequest);
+  }
+}

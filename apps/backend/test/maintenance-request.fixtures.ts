@@ -1,0 +1,244 @@
+import { randomUUID } from "node:crypto";
+import type { INestApplication, LoggerService, Type } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { UserRole } from "@prisma/client";
+import { generateKeyPair, SignJWT, type KeyLike } from "jose";
+import request from "supertest";
+import type { App } from "supertest/types";
+
+import { FIREBASE_JWKS } from "@infrastructure/auth";
+import { PrismaService } from "@infrastructure/prisma";
+import { AppModule, configureApp } from "../src/app";
+
+const PROJECT_ID = "integration-test";
+export const HOUR = 60 * 60 * 1000;
+
+const UNIT = "unit { id label propertyName propertyAddress }";
+export const TENANT_FIELDS = `
+  id status description permissionToEnter accessInstructions
+  contactName contactPhone contactEmail createdAt updatedAt ${UNIT}
+  visitWindows { startsAt endsAt } safetyGuidance { title steps }`;
+
+export const SUBMIT = `mutation ($input: SubmitMaintenanceRequestInput!) {
+  submitMaintenanceRequest(input: $input) { ${TENANT_FIELDS} }
+}`;
+export const MY_UNITS = "{ myUnits { id } }";
+export const MY_REQUESTS = `{ myMaintenanceRequests { ${TENANT_FIELDS} } }`;
+export const MY_REQUEST = `query ($id: ID!) {
+  myMaintenanceRequest(id: $id) { ${TENANT_FIELDS} }
+}`;
+export const MANAGED_REQUESTS = `query ($filter: ManagedRequestFilter, $page: Int! = 1) {
+  managedMaintenanceRequests(filter: $filter, page: $page) {
+    totalCount items { id status urgency description createdAt ${UNIT} }
+  }
+}`;
+export const MANAGED_REQUEST = `query ($id: ID!) {
+  managedMaintenanceRequest(id: $id) {
+    id status urgency category hazards safetyRules description permissionToEnter
+    accessInstructions contactName contactPhone contactEmail ${UNIT}
+    visitWindows { startsAt endsAt }
+    activities { type byUser fromStatus toStatus note }
+  }
+}`;
+
+export interface GraphqlBody {
+  data?: Record<string, unknown> | null;
+  errors?: {
+    message: string;
+    extensions: { code: string; errors?: Record<string, string[]> };
+  }[];
+}
+export interface RequestResult {
+  id: string;
+  status: string;
+  description: string;
+  accessInstructions: string | null;
+  contactEmail: string | null;
+  visitWindows: { startsAt: string; endsAt: string }[];
+  safetyGuidance: { title: string; steps: string[] }[];
+}
+export interface PageResult {
+  totalCount: number;
+  items: { id: string }[];
+}
+
+export const codeOf = ({ errors }: GraphqlBody) => errors?.[0]?.extensions.code;
+
+export const inputFor = (unitId: string, change: object = {}) => ({
+  submissionId: randomUUID(),
+  unitId,
+  description: "The kitchen tap drips.",
+  reportedHazards: [] as string[],
+  visitWindows: [
+    {
+      startsAt: new Date(Date.now() + HOUR).toISOString(),
+      endsAt: new Date(Date.now() + 3 * HOUR).toISOString(),
+    },
+  ],
+  permissionToEnter: true,
+  accessInstructions: "The key is under the blue pot.",
+  contactName: "Alexandra Example",
+  contactPhone: "+1 555 010 0199",
+  contactEmail: "alexandra@example.test",
+  ...change,
+});
+
+/**
+ * The real application against the test database, with helpers that only ever
+ * remove the rows of the accounts they created.
+ */
+export function createHarness(logger: LoggerService | false = false) {
+  const uids: string[] = [];
+  let app: INestApplication<App>;
+  let prisma: PrismaService;
+  let privateKey: KeyLike;
+
+  const start = async () => {
+    // These tests write rows: refuse anything that is not the test database.
+    const database = new URL(process.env.DATABASE_URL ?? "").pathname;
+    if (!database.endsWith("_test")) {
+      throw new Error("The integration tests need a test database.");
+    }
+    process.env.FIREBASE_PROJECT_ID = PROJECT_ID;
+    const keys = await generateKeyPair("RS256");
+    privateKey = keys.privateKey;
+
+    const module = await Test.createTestingModule({ imports: [AppModule] })
+      .overrideProvider(FIREBASE_JWKS)
+      .useValue(() => Promise.resolve(keys.publicKey))
+      .compile();
+
+    app = module.createNestApplication({ logger });
+    configureApp(app);
+    await app.init();
+    prisma = app.get(PrismaService);
+  };
+
+  const cleanUp = async () => {
+    const users = { firebaseUid: { in: uids } };
+    // By tenant as well: a test can move a property to another manager.
+    await prisma.maintenanceRequest.deleteMany({
+      where: {
+        OR: [{ unit: { property: { manager: users } } }, { tenantUser: users }],
+      },
+    });
+    const property = { manager: users };
+    await prisma.tenant.deleteMany({ where: { unit: { property } } });
+    await prisma.unit.deleteMany({ where: { property } });
+    await prisma.property.deleteMany({ where: property });
+    await prisma.user.deleteMany({ where: users });
+    uids.length = 0;
+  };
+
+  const createUser = async (role: UserRole | null) => {
+    const firebaseUid = `requests-${randomUUID()}`;
+    uids.push(firebaseUid);
+    await prisma.user.create({ data: { firebaseUid, role } });
+
+    return firebaseUid;
+  };
+
+  const createUnit = async (managerUid: string, name: string) => {
+    const unit = await prisma.unit.create({
+      data: {
+        label: "Unit 1",
+        property: {
+          create: {
+            name,
+            address: `1 Secret Street, ${name}`,
+            manager: { connect: { firebaseUid: managerUid } },
+          },
+        },
+      },
+    });
+
+    return unit.id;
+  };
+
+  const rent = (uid: string, unitId: string) =>
+    prisma.tenant.create({
+      data: {
+        name: "Test Tenant",
+        email: "tenant@example.test",
+        unit: { connect: { id: unitId } },
+        user: { connect: { firebaseUid: uid } },
+      },
+    });
+
+  const moveOut = (uid: string, unitId: string) =>
+    prisma.tenant.updateMany({
+      where: { unitId, user: { firebaseUid: uid } },
+      data: { endedAt: new Date() },
+    });
+
+  /** A manager with one property and unit, and a tenant who rents it. */
+  const household = async (name: string) => {
+    const manager = await createUser(UserRole.PROPERTY_MANAGER);
+    const tenant = await createUser(UserRole.TENANT);
+    const unit = await createUnit(manager, name);
+    await rent(tenant, unit);
+
+    return { manager, tenant, unit };
+  };
+
+  const token = (uid: string, change: { expiresAt?: string | number } = {}) =>
+    new SignJWT({})
+      .setProtectedHeader({ alg: "RS256" })
+      .setSubject(uid)
+      .setIssuer(`https://securetoken.google.com/${PROJECT_ID}`)
+      .setAudience(PROJECT_ID)
+      .setExpirationTime(change.expiresAt ?? "5m")
+      .sign(privateKey);
+
+  const http = () => request(app.getHttpServer());
+
+  const graphqlWith = async (
+    authorization: string | null,
+    query: string,
+    variables: object = {},
+  ) => {
+    const call = http().post("/graphql");
+    if (authorization) call.set("authorization", authorization);
+
+    return (await call.send({ query, variables })).body as GraphqlBody;
+  };
+
+  const graphql = async (
+    uid: string | null,
+    query: string,
+    variables?: object,
+  ) => graphqlWith(uid ? `Bearer ${await token(uid)}` : null, query, variables);
+
+  const read = async <T>(
+    uid: string,
+    query: string,
+    variables?: object,
+  ): Promise<T> => {
+    const { data, errors } = await graphql(uid, query, variables);
+    expect(errors).toBeUndefined();
+
+    return Object.values(data ?? {})[0] as T;
+  };
+
+  const submit = (uid: string, unitId: string, change?: object) =>
+    read<RequestResult>(uid, SUBMIT, { input: inputFor(unitId, change) });
+
+  return {
+    start,
+    cleanUp,
+    stop: () => app.close(),
+    prisma: () => prisma,
+    get: <T>(provider: Type<T>) => app.get<T>(provider),
+    http,
+    token,
+    createUser,
+    createUnit,
+    rent,
+    moveOut,
+    household,
+    graphql,
+    graphqlWith,
+    read,
+    submit,
+  };
+}
