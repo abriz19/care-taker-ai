@@ -1,12 +1,9 @@
-import { AccountGate } from "~/components/modules/account/AccountGate";
+import type { Metadata } from "next";
+
+import { MyRequests } from "~/components/modules/tenant-requests/MyRequests";
+
+export const metadata: Metadata = { title: "Your requests" };
 
 export default function RequestsPage() {
-  return (
-    <AccountGate role="TENANT">
-      <main className="mx-auto max-w-md space-y-6 px-4 py-16">
-        <h1 className="text-2xl font-semibold">Your requests</h1>
-        <p>Nothing is available here yet.</p>
-      </main>
-    </AccountGate>
-  );
+  return <MyRequests />;
 }

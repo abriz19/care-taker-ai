@@ -1,12 +1,15 @@
-import { AccountGate } from "~/components/modules/account/AccountGate";
+import type { Metadata } from "next";
+import { Suspense } from "react";
+
+import { ManagedRequestList } from "~/components/modules/managed-requests/ManagedRequestList";
+
+export const metadata: Metadata = { title: "Maintenance requests" };
 
 export default function ManagePage() {
+  // useSearchParams in a prerendered page needs this boundary.
   return (
-    <AccountGate role="PROPERTY_MANAGER">
-      <main className="mx-auto max-w-md space-y-6 px-4 py-16">
-        <h1 className="text-2xl font-semibold">Maintenance requests</h1>
-        <p>Nothing is available here yet.</p>
-      </main>
-    </AccountGate>
+    <Suspense fallback={<p>Loading…</p>}>
+      <ManagedRequestList />
+    </Suspense>
   );
 }

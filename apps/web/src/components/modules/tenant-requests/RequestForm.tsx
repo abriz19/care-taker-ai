@@ -1,0 +1,570 @@
+"use client";
+
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
+
+import { toApiError } from "@abriz/shared";
+import type { SafetyHazard, UnitFieldsFragment } from "@abriz/types";
+
+import { Button } from "~/components/ui/Button";
+import { Checkbox } from "~/components/ui/Checkbox";
+import { Field } from "~/components/ui/Field";
+import { Input } from "~/components/ui/Input";
+import { Select } from "~/components/ui/Select";
+import { Textarea } from "~/components/ui/Textarea";
+import { EmergencyNotice } from "./EmergencyNotice";
+import {
+  createSubmissionId,
+  emptyForm,
+  MAX_VISITS,
+  toFormErrors,
+  toSubmission,
+  type FormValues,
+  type VisitRow,
+} from "./form-data";
+import { HAZARD_CHOICES } from "./labels";
+import { useSubmitRequest, type SubmitAnswer } from "./use-tenant-requests";
+
+type Errors = Record<string, string>;
+
+interface Failure {
+  heading: string;
+  message?: string;
+}
+
+const SLOW_AFTER = 10_000;
+
+const NOT_SENT: Failure = { heading: "Your request was not sent" };
+// Without an answer the request may have been stored all the same.
+const UNCONFIRMED =
+  "We could not confirm that your request was sent. Please send it again.";
+
+/** The form's order, which the list of errors follows. */
+const FIELD_ORDER = [
+  "reportedHazards",
+  "unitId",
+  "description",
+  "visitWindows",
+  "accessInstructions",
+  "contactName",
+  "contactPhone",
+  "contactEmail",
+];
+const VISIT_FIELD = /^visitWindows\.(\d+)\.(startsAt|endsAt)$/;
+
+const sortKey = (name: string) => {
+  const index = FIELD_ORDER.indexOf(name.split(".")[0] ?? "");
+  const inVisit = name.replace("startsAt", "1").replace("endsAt", "2");
+
+  return `${index === -1 ? FIELD_ORDER.length : index} ${inVisit}`;
+};
+
+/** Error fields shown at a control; the rest is listed with the failure. */
+const isShownAtControl = (name: string, visits: number, units: number) => {
+  const [, row] = /^visitWindows\.(\d+)\.(?:startsAt|endsAt)$/.exec(name) ?? [];
+  if (row !== undefined) return Number(row) < visits;
+  if (name === "unitId") return units > 1;
+
+  return [
+    "reportedHazards",
+    "description",
+    "visitWindows",
+    "accessInstructions",
+    "contactName",
+    "contactPhone",
+    "contactEmail",
+  ].includes(name);
+};
+
+function Group({
+  legend,
+  hint,
+  error,
+  children,
+}: {
+  legend: string;
+  hint: ReactNode;
+  error: string | undefined;
+  children: (errorId: string | undefined) => ReactNode;
+}) {
+  const id = useId();
+  const errorId = error ? `${id}-error` : undefined;
+
+  return (
+    <fieldset
+      aria-describedby={[`${id}-hint`, errorId].filter(Boolean).join(" ")}
+      className="space-y-3"
+    >
+      <legend className="font-medium">{legend}</legend>
+      <p id={`${id}-hint`} className="text-sm text-slate-600">
+        {hint}
+      </p>
+      {children(errorId)}
+      {errorId && (
+        <p id={errorId} className="text-sm text-red-700">
+          {error}
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+/**
+ * Why the request was not sent, above the fields. Always there, so that screen
+ * readers announce what appears in it.
+ */
+function FailureSummary({
+  ref,
+  failure,
+  errors,
+  isAtControl,
+  onSelect,
+}: {
+  ref: RefObject<HTMLDivElement | null>;
+  failure: Failure | null;
+  errors: Errors;
+  isAtControl: (name: string) => boolean;
+  onSelect: (name: string) => void;
+}) {
+  const listed = Object.entries(errors).sort(([a], [b]) =>
+    sortKey(a).localeCompare(sortKey(b)),
+  );
+
+  return (
+    <div
+      ref={ref}
+      role="alert"
+      tabIndex={-1}
+      className={
+        failure
+          ? "space-y-2 rounded-lg border-2 border-red-700 bg-white p-4 text-red-700"
+          : undefined
+      }
+    >
+      {failure && (
+        <>
+          <p className="font-semibold">{failure.heading}</p>
+          {failure.message && <p>{failure.message}</p>}
+          {listed.length > 0 && (
+            <ul className="list-disc space-y-1 pl-5">
+              {listed.map(([name, text]) => {
+                const [, row, end] = VISIT_FIELD.exec(name) ?? [];
+                const where =
+                  row === undefined
+                    ? ""
+                    : `Visit ${Number(row) + 1}, ${end === "startsAt" ? "from" : "until"}: `;
+
+                return (
+                  <li key={name}>
+                    {isAtControl(name) ? (
+                      <a
+                        href={`#${name}`}
+                        className="underline"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          onSelect(name);
+                        }}
+                      >
+                        {where}
+                        {text}
+                      </a>
+                    ) : (
+                      text
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** For a control whose error is the group's, not its own. */
+const invalidBy = (errorId: string | undefined) =>
+  errorId ? { "aria-invalid": true, "aria-describedby": errorId } : {};
+
+export function RequestForm({
+  units,
+  noticeRef,
+  onAnswer,
+}: {
+  units: UnitFieldsFragment[];
+  /** The page's emergency notice, which a failure brings into view. */
+  noticeRef: RefObject<HTMLElement | null>;
+  onAnswer: (answer: SubmitAnswer) => void;
+}) {
+  // The same for every attempt, so the backend can tell a repeat.
+  const [submissionId] = useState(createSubmissionId);
+  const [values, setValues] = useState(emptyForm);
+  const [errors, setErrors] = useState<Errors>({});
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const failureRef = useRef<HTMLDivElement>(null);
+  const slowRef = useRef<HTMLDivElement>(null);
+  const nextVisitKey = useRef(1);
+  const visitToFocus = useRef<number | null>(null);
+
+  const onlyUnit = units.length === 1 ? units[0] : undefined;
+  const unitId = onlyUnit?.id ?? values.unitId;
+  const isDangerTicked = values.hazards.length > 0;
+
+  const submit = useSubmitRequest({
+    onAnswer,
+    onError: (error, submission) => {
+      const { kind, fieldErrors, message } = toApiError(error);
+      if (Object.keys(fieldErrors).length > 0) {
+        setErrors(toFormErrors(fieldErrors, submission, values.visits));
+        setFailure({ ...NOT_SENT });
+      } else if (kind === "network") {
+        setFailure({ heading: UNCONFIRMED, message });
+      } else {
+        setFailure({ ...NOT_SENT, message });
+      }
+    },
+  });
+
+  // Each attempt that fails sets a new object, also with the same words.
+  useEffect(() => {
+    if (!failure) return;
+    noticeRef.current?.scrollIntoView?.({ block: "start" });
+    failureRef.current?.focus({ preventScroll: true });
+  }, [failure, noticeRef]);
+
+  const { isPending, submittedAt } = submit;
+  const [slowAttempt, setSlowAttempt] = useState<number>();
+  useEffect(() => {
+    if (!isPending) return;
+    const timer = setTimeout(() => setSlowAttempt(submittedAt), SLOW_AFTER);
+
+    return () => clearTimeout(timer);
+  }, [isPending, submittedAt]);
+  const isSlow = isPending && slowAttempt === submittedAt;
+  useEffect(() => {
+    if (isSlow) slowRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [isSlow]);
+
+  const focusField = (name: string) => {
+    const control = name === "visitWindows" ? `${name}.0.startsAt` : name;
+    formRef.current?.querySelector<HTMLElement>(`[name="${control}"]`)?.focus();
+  };
+  useEffect(() => {
+    if (visitToFocus.current === null) return;
+    const name = `visitWindows.${visitToFocus.current}.startsAt`;
+    formRef.current?.querySelector<HTMLElement>(`[name="${name}"]`)?.focus();
+    visitToFocus.current = null;
+  }, [values.visits]);
+
+  const set = <Name extends keyof FormValues>(
+    name: Name,
+    value: FormValues[Name],
+  ) => {
+    setValues((current) => ({ ...current, [name]: value }));
+  };
+  const clearErrors = (prefix: string) => {
+    setErrors((current) =>
+      Object.fromEntries(
+        Object.entries(current).filter(([name]) => !name.startsWith(prefix)),
+      ),
+    );
+  };
+
+  const toggleHazard = (hazard: SafetyHazard, isTicked: boolean) => {
+    setValues((current) => ({
+      ...current,
+      noneOfThese: false,
+      hazards: isTicked
+        ? [...current.hazards, hazard]
+        : current.hazards.filter((value) => value !== hazard),
+    }));
+    clearErrors("reportedHazards");
+  };
+  const toggleNone = (isTicked: boolean) => {
+    setValues((current) => ({
+      ...current,
+      noneOfThese: isTicked,
+      hazards: [],
+    }));
+    clearErrors("reportedHazards");
+  };
+
+  const setVisit = (key: number, change: Partial<VisitRow>) => {
+    setValues((current) => ({
+      ...current,
+      visits: current.visits.map((visit) =>
+        visit.key === key ? { ...visit, ...change } : visit,
+      ),
+    }));
+  };
+  const addVisit = () => {
+    const key = nextVisitKey.current++;
+    visitToFocus.current = values.visits.length;
+    setValues((current) => ({
+      ...current,
+      visits: [...current.visits, { key, startsAt: "", endsAt: "" }],
+    }));
+  };
+  const removeVisit = (key: number, row: number) => {
+    // The visit that moves into its place, or else the one before it.
+    visitToFocus.current = Math.min(row, values.visits.length - 2);
+    setValues((current) => ({
+      ...current,
+      visits: current.visits.filter((visit) => visit.key !== key),
+    }));
+    clearErrors("visitWindows");
+  };
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (submit.isPending) return;
+    const form = event.currentTarget;
+
+    const missing: Errors = {
+      ...(!isDangerTicked &&
+        !values.noneOfThese && {
+          reportedHazards:
+            "Tick what is happening, or tick “None of these” if nothing is.",
+        }),
+      ...(!unitId && { unitId: "Choose the home this is about." }),
+    };
+    setErrors(missing);
+    if (Object.keys(missing).length > 0) {
+      setFailure({ ...NOT_SENT });
+
+      return;
+    }
+    setFailure(null);
+
+    const isHalfTyped = (row: number) =>
+      ["startsAt", "endsAt"].some((end) => {
+        const control = form.elements.namedItem(`visitWindows.${row}.${end}`);
+
+        return control instanceof HTMLInputElement && control.validity.badInput;
+      });
+    submit.mutate(toSubmission(values, submissionId, unitId, isHalfTyped));
+  };
+
+  const textField = (
+    name: "contactName" | "contactPhone" | "contactEmail",
+    label: string,
+    type: string,
+    autoComplete: string,
+  ) => (
+    <Field label={label} error={errors[name]}>
+      <Input
+        type={type}
+        name={name}
+        autoComplete={autoComplete}
+        value={values[name]}
+        onChange={(event) => {
+          set(name, event.target.value);
+          clearErrors(name);
+        }}
+      />
+    </Field>
+  );
+
+  return (
+    // noValidate: the browser must not hold back a report of a danger.
+    <form
+      ref={formRef}
+      noValidate
+      onSubmit={handleSubmit}
+      className="space-y-6"
+    >
+      <FailureSummary
+        ref={failureRef}
+        failure={failure}
+        errors={errors}
+        isAtControl={(name) =>
+          isShownAtControl(name, values.visits.length, units.length)
+        }
+        onSelect={focusField}
+      />
+      <Group
+        legend="Is any of this happening right now?"
+        hint="Required. Tick all that apply, or “None of these”."
+        error={errors.reportedHazards}
+      >
+        {(errorId) => (
+          <>
+            {HAZARD_CHOICES.map(({ value, label }) => (
+              <Field key={value} label={label}>
+                <Checkbox
+                  {...invalidBy(errorId)}
+                  name="reportedHazards"
+                  checked={values.hazards.includes(value)}
+                  onChange={(event) =>
+                    toggleHazard(value, event.target.checked)
+                  }
+                />
+              </Field>
+            ))}
+            <Field label="None of these">
+              <Checkbox
+                {...invalidBy(errorId)}
+                name="reportedHazards"
+                checked={values.noneOfThese}
+                onChange={(event) => toggleNone(event.target.checked)}
+              />
+            </Field>
+            {/* Always there, so screen readers announce what appears in it. */}
+            <div role="status">
+              {isDangerTicked && (
+                <p className="font-semibold text-red-800">
+                  If you are in danger, leave and call your local emergency
+                  number now. You can send this form afterwards.
+                </p>
+              )}
+            </div>
+          </>
+        )}
+      </Group>
+
+      {onlyUnit ? (
+        <p>
+          <span className="block text-sm font-medium">Home</span>
+          {onlyUnit.label}, {onlyUnit.propertyName}, {onlyUnit.propertyAddress}
+        </p>
+      ) : (
+        <Field label="Which home is this about?" error={errors.unitId}>
+          <Select
+            name="unitId"
+            value={values.unitId}
+            onChange={(event) => {
+              set("unitId", event.target.value);
+              clearErrors("unitId");
+            }}
+          >
+            <option value="">Choose a home</option>
+            {units.map((unit) => (
+              <option key={unit.id} value={unit.id}>
+                {unit.label}, {unit.propertyName}, {unit.propertyAddress}
+              </option>
+            ))}
+          </Select>
+        </Field>
+      )}
+
+      <Field
+        label="What is the problem?"
+        hint="3 to 2000 characters."
+        error={errors.description}
+      >
+        <Textarea
+          name="description"
+          rows={5}
+          value={values.description}
+          onChange={(event) => {
+            set("description", event.target.value);
+            clearErrors("description");
+          }}
+        />
+      </Field>
+
+      <Group
+        legend="When can someone visit?"
+        hint={
+          isDangerTicked
+            ? "Optional, because you ticked a danger above."
+            : "Add at least one time, at most five. Not needed if you tick a danger above."
+        }
+        error={errors.visitWindows}
+      >
+        {(errorId) => (
+          <>
+            {values.visits.map((visit, row) => (
+              <div key={visit.key} className="flex flex-wrap items-start gap-2">
+                {(["startsAt", "endsAt"] as const).map((end) => {
+                  const name = `visitWindows.${row}.${end}`;
+
+                  return (
+                    <div key={end} className="min-w-48 flex-1">
+                      <Field
+                        label={`Visit ${row + 1}: ${end === "startsAt" ? "from" : "until"}`}
+                        error={errors[name]}
+                      >
+                        <Input
+                          {...(row === 0 && invalidBy(errorId))}
+                          type="datetime-local"
+                          name={name}
+                          value={visit[end]}
+                          onChange={(event) => {
+                            setVisit(visit.key, { [end]: event.target.value });
+                            clearErrors("visitWindows");
+                          }}
+                        />
+                      </Field>
+                    </div>
+                  );
+                })}
+                {values.visits.length > 1 && (
+                  <Button
+                    className="mt-6"
+                    aria-label={`Remove visit ${row + 1}`}
+                    onClick={() => removeVisit(visit.key, row)}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            ))}
+            {values.visits.length < MAX_VISITS && (
+              <Button onClick={addVisit}>Add another time</Button>
+            )}
+          </>
+        )}
+      </Group>
+
+      <Field label="Someone may enter my home when I am not there">
+        <Checkbox
+          checked={values.permissionToEnter}
+          onChange={(event) => set("permissionToEnter", event.target.checked)}
+        />
+      </Field>
+      <Field
+        label="How to get in (optional)"
+        hint="Up to 500 characters."
+        error={errors.accessInstructions}
+      >
+        <Textarea
+          name="accessInstructions"
+          rows={2}
+          value={values.accessInstructions}
+          onChange={(event) => {
+            set("accessInstructions", event.target.value);
+            clearErrors("accessInstructions");
+          }}
+        />
+      </Field>
+      {textField("contactName", "Your name", "text", "name")}
+      {textField("contactPhone", "Phone number", "tel", "tel")}
+      {textField("contactEmail", "Email address (optional)", "email", "email")}
+
+      <div ref={slowRef} role="status">
+        {isSlow && (
+          <div className="space-y-3">
+            <p className="font-semibold">This is taking longer than usual.</p>
+            <EmergencyNotice />
+          </div>
+        )}
+      </div>
+      <Button
+        type="submit"
+        className="w-full"
+        disabled={submit.isPending || submit.isSuccess}
+      >
+        {submit.isPending ? "Sending…" : "Send request"}
+      </Button>
+    </form>
+  );
+}

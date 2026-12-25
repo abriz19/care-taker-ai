@@ -1,0 +1,217 @@
+import type { ReactNode } from "react";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ApiError } from "@abriz/shared";
+import {
+  MyMaintenanceRequestDocument,
+  MyMaintenanceRequestStatusDocument,
+  type RequestStatus,
+  type TenantRequestFieldsFragment,
+} from "@abriz/types";
+
+import { MyRequests } from "./MyRequests";
+import { RequestDetail } from "./RequestDetail";
+
+const fake = vi.hoisted(() => ({ request: vi.fn() }));
+
+vi.mock("~/libs/api/client", () => ({ apiClient: { request: fake.request } }));
+
+const stored = (
+  status: RequestStatus,
+  updatedAt = "2030-01-01T09:00:00.000Z",
+): TenantRequestFieldsFragment => ({
+  id: "request-1",
+  status,
+  unit: {
+    id: "unit-1",
+    label: "Flat 1",
+    propertyName: "Test House",
+    propertyAddress: "1 Test Street",
+  },
+  description: "The tap drips.",
+  visitWindows: [],
+  permissionToEnter: true,
+  contactName: "Test Tenant",
+  contactPhone: "555 0100",
+  safetyGuidance:
+    status === "EMERGENCY"
+      ? [{ title: "Possible fire", steps: ["Leave the building now."] }]
+      : [],
+  createdAt: "2030-01-01T09:00:00.000Z",
+  updatedAt,
+});
+
+const renderWithClient = (children: ReactNode) =>
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      {children}
+    </QueryClientProvider>,
+  );
+
+const callsTo = (document: unknown) =>
+  fake.request.mock.calls.filter(([sent]) => sent === document).length;
+
+/** The detail answers with `current`, which a test may replace. */
+const serve = (initial: TenantRequestFieldsFragment) => {
+  const server = { current: initial };
+  fake.request.mockImplementation(() =>
+    Promise.resolve({ myMaintenanceRequest: server.current }),
+  );
+
+  return server;
+};
+
+const wait = (milliseconds: number) =>
+  act(() => vi.advanceTimersByTimeAsync(milliseconds));
+
+describe("the tenant's requests", () => {
+  beforeEach(() => vi.resetAllMocks());
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    focusManager.setFocused(undefined);
+  });
+
+  it("lists them with a link to each", async () => {
+    fake.request.mockResolvedValue({
+      myMaintenanceRequests: [stored("SUBMITTED")],
+    });
+    renderWithClient(<MyRequests />);
+
+    const link = await screen.findByRole("link", { name: /The tap drips/ });
+    expect(link.getAttribute("href")).toBe("/requests/request-1");
+    expect(link.textContent).toContain("Received");
+  });
+
+  it("says when there are none", async () => {
+    fake.request.mockResolvedValue({ myMaintenanceRequests: [] });
+    renderWithClient(<MyRequests />);
+
+    expect(
+      await screen.findByText("You have not sent a request yet."),
+    ).toBeTruthy();
+  });
+
+  it("shows why the list could not be loaded", async () => {
+    fake.request.mockRejectedValue(
+      new ApiError("network", "Could not reach the server."),
+    );
+    renderWithClient(<MyRequests />);
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Could not reach the server.",
+      ),
+    );
+  });
+
+  it("shows the guidance of an emergency", async () => {
+    serve(stored("EMERGENCY"));
+    renderWithClient(<RequestDetail id="request-1" />);
+
+    expect(await screen.findByText("Leave the building now.")).toBeTruthy();
+  });
+
+  it("asks for the status every 30 seconds and loads a change", async () => {
+    vi.useFakeTimers();
+    const server = serve(stored("SUBMITTED"));
+    renderWithClient(<RequestDetail id="request-1" />);
+    await wait(100);
+    const first = callsTo(MyMaintenanceRequestStatusDocument);
+
+    await wait(20_000);
+    expect(callsTo(MyMaintenanceRequestStatusDocument)).toBe(first);
+
+    server.current = stored("EMERGENCY", "2030-01-01T10:00:00.000Z");
+    await wait(10_000);
+
+    expect(screen.getByText("Emergency")).toBeTruthy();
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    expect(callsTo(MyMaintenanceRequestDocument)).toBe(2);
+  });
+
+  it("asks for nothing while the tab is hidden", async () => {
+    vi.useFakeTimers();
+    serve(stored("SUBMITTED"));
+    renderWithClient(<RequestDetail id="request-1" />);
+    await wait(100);
+    act(() => focusManager.setFocused(false));
+    const calls = fake.request.mock.calls.length;
+    await wait(120_000);
+
+    expect(fake.request.mock.calls.length).toBe(calls);
+  });
+
+  it("asks for no status once nothing can follow", async () => {
+    vi.useFakeTimers();
+    serve(stored("READY_FOR_DISPATCH"));
+    renderWithClient(<RequestDetail id="request-1" />);
+    await wait(120_000);
+
+    expect(screen.getByText("Ready to be scheduled")).toBeTruthy();
+    expect(callsTo(MyMaintenanceRequestStatusDocument)).toBe(0);
+  });
+
+  it("loads the list when trying again succeeds", async () => {
+    fake.request.mockRejectedValueOnce(
+      new ApiError("network", "Could not reach the server."),
+    );
+    fake.request.mockResolvedValue({
+      myMaintenanceRequests: [stored("SUBMITTED")],
+    });
+    renderWithClient(<MyRequests />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+
+    expect(
+      await screen.findByRole("link", { name: /The tap drips/ }),
+    ).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("");
+  });
+
+  it("says that a request was not found", async () => {
+    fake.request.mockRejectedValue(
+      new ApiError("request", "Request not found."),
+    );
+    renderWithClient(<RequestDetail id="request-1" />);
+
+    await vi.waitFor(() =>
+      expect(screen.getByRole("alert").textContent).toBe("Request not found."),
+    );
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it("keeps the last status and says so when asking again fails", async () => {
+    vi.useFakeTimers();
+    fake.request.mockImplementation((document: unknown) =>
+      document === MyMaintenanceRequestStatusDocument
+        ? Promise.reject(new ApiError("network", "Could not reach the server."))
+        : Promise.resolve({ myMaintenanceRequest: stored("SUBMITTED") }),
+    );
+    renderWithClient(<RequestDetail id="request-1" />);
+    await wait(31_000);
+
+    expect(screen.getByText("Received")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "The status could not be updated. It will be tried again.",
+      ),
+    ).toBeTruthy();
+  });
+});

@@ -5,7 +5,12 @@
  *
  * jsdom has no IndexedDB, so the SDK stores the session in localStorage.
  */
-import { Profiler, useSyncExternalStore, type ComponentType } from "react";
+import {
+  Profiler,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import {
   useQuery,
   useQueryClient,
@@ -55,7 +60,10 @@ const router = vi.hoisted(() => {
 vi.mock("next/navigation", () => {
   const value = { replace: router.replace };
 
-  return { useRouter: () => value };
+  return {
+    useRouter: () => value,
+    useSearchParams: () => new URLSearchParams(),
+  };
 });
 
 interface Person {
@@ -105,6 +113,8 @@ interface Backend {
   calls: Call[];
   /** Requests to anywhere the fake does not know. Must stay empty. */
   unexpected: string[];
+  /** Data asked for by a role that may not see it. Must stay empty. */
+  forbidden: string[];
   enumerationProtection: boolean;
   /** Replaces the answer of every call to Firebase. */
   firebase: (() => Promise<Response>) | null;
@@ -173,6 +183,71 @@ const userData = (who: Person) => ({
   role: who.role,
   createdAt: "2026-01-01T00:00:00.000Z",
 });
+
+/** Stands for the personal data in the list of one person. */
+const privateText = (who: Person) => `Private request of ${who.email}`;
+
+const listItem = (who: Person) => ({
+  id: `request-${who.uid}`,
+  status: "SUBMITTED",
+  urgency: null,
+  category: null,
+  reviewReason: null,
+  description: privateText(who),
+  createdAt: "2026-01-01T00:00:00.000Z",
+  unit: {
+    id: "unit-1",
+    label: "Flat 1",
+    propertyName: "Test House",
+    propertyAddress: "1 Test Street",
+  },
+});
+
+/** The data queries of the two areas, each refused to the other role. */
+function areaData(who: Person, body: string): Response | null {
+  const operation = operationOf(body);
+  const needed: Partial<Record<string, UserRole>> = {
+    MyMaintenanceRequests: "TENANT",
+    MyUnits: "TENANT",
+    ManagedMaintenanceRequests: "PROPERTY_MANAGER",
+  };
+  const role = needed[operation];
+  if (!role) return null;
+  if (who.role !== role) {
+    backend.forbidden.push(`${who.uid} ${operation}`);
+
+    return json({
+      data: null,
+      errors: [
+        {
+          message: "Forbidden",
+          extensions: { code: "FORBIDDEN", statusCode: 403 },
+        },
+      ],
+    });
+  }
+
+  return json({
+    data:
+      operation === "MyUnits"
+        ? { myUnits: [listItem(who).unit] }
+        : operation === "MyMaintenanceRequests"
+          ? { myMaintenanceRequests: [listItem(who)] }
+          : {
+              managedMaintenanceRequests: {
+                totalCount: 1,
+                items: [listItem(who)],
+              },
+            },
+  });
+}
+
+/** The name of the GraphQL operation in a request body. */
+function operationOf(body: string): string {
+  const { query } = JSON.parse(body) as { query: string };
+
+  return /(?:query|mutation)\s+(\w+)/.exec(query)?.[1] ?? "";
+}
 
 function identity(action: string, body: string): Response {
   const request = JSON.parse(body) as Record<string, string | undefined>;
@@ -265,7 +340,7 @@ async function fakeFetch(
         ],
       });
     }
-    const special = backend.api?.(who, body);
+    const special = backend.api?.(who, body) ?? areaData(who, body);
     if (special) return special;
 
     return json({
@@ -278,6 +353,28 @@ async function fakeFetch(
   throw new TypeError("Failed to fetch");
 }
 
+type Layout = ComponentType<{ children: ReactNode }>;
+type Page = () => ReactNode;
+
+/** A route as Next.js composes it: the area's layout, with the gate, around the page. */
+async function inArea(
+  layout: Promise<{ default: Layout }>,
+  page: Promise<{ default: Page }>,
+): Promise<ComponentType> {
+  const [{ default: Area }, { default: Content }] = await Promise.all([
+    layout,
+    page,
+  ]);
+
+  return function Route() {
+    return (
+      <Area>
+        <Content />
+      </Area>
+    );
+  };
+}
+
 /** One page load: fresh app modules, so only browser storage survives. */
 async function openPage(path: string, extra?: () => Promise<ComponentType>) {
   vi.resetModules();
@@ -285,8 +382,18 @@ async function openPage(path: string, extra?: () => Promise<ComponentType>) {
   const pages: Record<string, ComponentType> = {
     "/": (await import("~/app/page")).default,
     "/sign-in": (await import("~/app/sign-in/page")).default,
-    "/requests": (await import("~/app/requests/page")).default,
-    "/manage": (await import("~/app/manage/page")).default,
+    "/requests": await inArea(
+      import("~/app/requests/layout"),
+      import("~/app/requests/page"),
+    ),
+    "/requests/new": await inArea(
+      import("~/app/requests/layout"),
+      import("~/app/requests/new/page"),
+    ),
+    "/manage": await inArea(
+      import("~/app/manage/layout"),
+      import("~/app/manage/page"),
+    ),
   };
   const Extra = extra ? await extra() : null;
 
@@ -379,6 +486,20 @@ function storedSession(): string {
 
 const apiCalls = () => backend.calls.filter(({ url }) => url === API_URL);
 
+const operations = () => apiCalls().map(({ body }) => operationOf(body));
+
+/** What a page load of this person asks the API for, in order. */
+const operationsOf = (who: Person) => [
+  "SyncCurrentUser",
+  ...(who.role === "TENANT" ? ["MyMaintenanceRequests"] : []),
+  ...(who.role === "PROPERTY_MANAGER" ? ["ManagedMaintenanceRequests"] : []),
+];
+
+const expectAllAs = async (who: Person) => {
+  await waitFor(() => expect(operations()).toEqual(operationsOf(who)));
+  expect(apiCalls().map(tokenOwner)).toEqual(operationsOf(who).map(() => who));
+};
+
 const tokenOwner = (call: Call) =>
   backend.tokens.get(call.authorization?.replace("Bearer ", "") ?? "");
 
@@ -403,6 +524,7 @@ beforeEach(() => {
   backend = {
     calls: [],
     unexpected: [],
+    forbidden: [],
     enumerationProtection: true,
     firebase: null,
     api: null,
@@ -423,6 +545,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   expect(backend.unexpected).toEqual([]);
+  expect(backend.forbidden).toEqual([]);
 });
 
 describe("signing in and out (AC1)", () => {
@@ -438,8 +561,7 @@ describe("signing in and out (AC1)", () => {
             ? "/manage"
             : "/",
       );
-      expect(apiCalls()).toHaveLength(1);
-      expect(apiCalls().map(tokenOwner)).toEqual([who]);
+      await expectAllAs(who);
     },
   );
 
@@ -454,7 +576,8 @@ describe("signing in and out (AC1)", () => {
     expect(backend.calls.some(({ url }) => url.includes(":signIn"))).toBe(
       false,
     );
-    expect(apiCalls().map(tokenOwner)).toEqual([TENANT]);
+    await expectAllAs(TENANT);
+    expect(await screen.findByText(privateText(TENANT))).toBeTruthy();
   });
 
   it("keeps nothing but browser storage over a reload", async () => {
@@ -480,8 +603,10 @@ describe("signing in and out (AC1)", () => {
     expect(backend.calls.some(({ url }) => url.startsWith(TOKEN_URL))).toBe(
       true,
     );
-    expect(apiCalls().map(tokenOwner)).toEqual([TENANT]);
-    expect(apiCalls()[0]?.authorization).not.toBe(first);
+    await expectAllAs(TENANT);
+    for (const { authorization } of apiCalls()) {
+      expect(authorization).not.toBe(first);
+    }
   });
 
   it.each([TENANT, MANAGER, UNLINKED])(
@@ -663,6 +788,15 @@ describe("areas by role (AC4)", () => {
     },
   );
 
+  it("keeps a manager away from the tenant's form", async () => {
+    await signedIn(MANAGER);
+    await reload("/requests/new");
+    await heading(MANAGER_AREA);
+
+    expect(commits.join()).not.toContain("Report a problem");
+    expect(operations()).not.toContain("MyUnits");
+  });
+
   it("sends a signed-in person away from the sign-in page", async () => {
     await signedIn(MANAGER);
     await reload("/sign-in");
@@ -674,6 +808,7 @@ describe("areas by role (AC4)", () => {
 });
 
 describe("the next person in the same browser (AC5)", () => {
+  // privateText contains the email address, so the list data is covered too.
   const expectNothingOf = (who: Person, screens: string[]) => {
     expect(cached()).not.toContain(who.uid);
     expect(cached()).not.toContain(who.userId);
@@ -683,6 +818,8 @@ describe("the next person in the same browser (AC5)", () => {
 
   it("has nothing of the previous person in the cache or on the screen", async () => {
     await signedIn(TENANT);
+    await screen.findByText(privateText(TENANT));
+    expect(cached()).toContain(privateText(TENANT));
     await signOutByButton();
 
     expect(cached()).not.toContain(TENANT.uid);
@@ -736,7 +873,7 @@ describe("the next person in the same browser (AC5)", () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
     expectNothingOf(UNLINKED, commits);
-    expect(screen.getByRole("status").textContent).toBe(TENANT.email);
+    expect(document.querySelector("output")?.textContent).toBe(TENANT.email);
   });
 
   it("does not take over an account that loads after another one signed in", async () => {
@@ -863,12 +1000,17 @@ describe("without the Firebase settings (AC6)", () => {
       const { renderToString } = await import("react-dom/server");
       const { Providers } = await import("~/providers");
       const pages = {
-        "": () => import("~/app/page"),
-        "sign-in/": () => import("~/app/sign-in/page"),
-        "requests/": () => import("~/app/requests/page"),
-        "manage/": () => import("~/app/manage/page"),
+        "": async () => (await import("~/app/page")).default,
+        "sign-in/": async () => (await import("~/app/sign-in/page")).default,
+        "requests/": () =>
+          inArea(
+            import("~/app/requests/layout"),
+            import("~/app/requests/page"),
+          ),
+        "manage/": () =>
+          inArea(import("~/app/manage/layout"), import("~/app/manage/page")),
       };
-      const { default: Page } = await pages[folder as keyof typeof pages]();
+      const Page = await pages[folder as keyof typeof pages]();
 
       const html = renderToString(
         <Providers>

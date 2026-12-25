@@ -1,0 +1,100 @@
+import type {
+  ActivityType,
+  MaintenanceCategory,
+  RequestStatus,
+  SafetyHazard,
+  Urgency,
+} from "@abriz/types";
+
+export const STATUS_LABELS: Record<RequestStatus, string> = {
+  EMERGENCY: "Emergency",
+  TRIAGING: "Being assessed",
+  SUBMITTED: "Submitted",
+  NEEDS_INFORMATION: "Needs information",
+  READY_FOR_DISPATCH: "Ready for dispatch",
+};
+
+export const URGENCY_LABELS: Record<Urgency, string> = {
+  EMERGENCY: "Emergency",
+  URGENT: "Urgent",
+  ROUTINE: "Routine",
+};
+
+export const CATEGORY_LABELS: Record<MaintenanceCategory, string> = {
+  PLUMBING: "Plumbing",
+  ELECTRICAL: "Electrical",
+  HEATING_COOLING: "Heating and cooling",
+  APPLIANCE: "Appliance",
+  DOORS_WINDOWS_LOCKS: "Doors, windows and locks",
+  STRUCTURAL: "Structural",
+  PEST_CONTROL: "Pest control",
+  GENERAL: "General",
+};
+
+export const HAZARD_LABELS: Record<SafetyHazard, string> = {
+  GAS_LEAK: "Gas leak",
+  CARBON_MONOXIDE: "Carbon monoxide",
+  FIRE: "Fire",
+  ELECTRICAL: "Electrical danger",
+  FLOODING: "Flooding",
+  SEWAGE: "Sewage",
+  STRUCTURAL: "Structural damage",
+};
+
+const ACTIVITY_LABELS: Record<ActivityType, string> = {
+  SUBMITTED: "Request submitted",
+  PHOTO_SKIPPED: "A photo was left out",
+  SAFETY_CHECKED: "Safety check found a danger",
+  TRIAGE_STARTED: "Assessment started",
+  TRIAGE_COMPLETED: "Assessment completed",
+  TRIAGE_FAILED: "Assessment failed",
+  ANSWERED: "Questions answered",
+  MANAGER_REVIEWED: "Reviewed by a manager",
+};
+
+/** The backend's safety rules. It can know more of them than the web app does. */
+const RULE_LABELS: Record<string, string> = {
+  GAS_SMELL: "The text mentions a smell of gas",
+  GAS_ESCAPE: "The text mentions escaping gas or a gas alarm",
+  CO_PRESENT: "The text mentions carbon monoxide or exhaust fumes",
+  CO_ALARM: "The text mentions a carbon monoxide alarm",
+  CO_SYMPTOMS: "The text mentions symptoms of carbon monoxide",
+  FIRE_OR_SMOKE: "The text mentions fire or smoke",
+  BURNT_SMELL: "The text mentions a burnt smell",
+  SMOKE_ALARM_ACTIVE: "The text mentions a smoke alarm going off",
+  SPARKS: "The text mentions sparks",
+  ELECTRIC_SHOCK: "The text mentions an electric shock",
+  EXPOSED_WIRES: "The text mentions exposed wires",
+  OUTLET_OVERHEATING: "The text mentions overheating electrics",
+  ELECTRICAL_BANG: "The text mentions a bang or flash from the electrics",
+  WATER_NEAR_ELECTRICS: "The text mentions water near electrics",
+  MAJOR_FLOODING: "The text mentions serious flooding",
+  BURST_PIPE: "The text mentions a burst pipe",
+  WATER_GUSHING: "The text mentions gushing water",
+  SEWAGE: "The text mentions sewage",
+  COLLAPSE: "The text mentions a collapse or serious damage to the building",
+  ...Object.fromEntries(
+    Object.entries(HAZARD_LABELS).map(([hazard, label]) => [
+      `REPORTED_${hazard}`,
+      `The tenant ticked: ${label}`,
+    ]),
+  ),
+};
+
+export const ruleLabel = (id: string) =>
+  Object.hasOwn(RULE_LABELS, id)
+    ? RULE_LABELS[id]
+    : `Other safety rule (${id})`;
+
+export const activityLabel = (type: string) =>
+  Object.hasOwn(ACTIVITY_LABELS, type)
+    ? ACTIVITY_LABELS[type as ActivityType]
+    : `Other activity (${type})`;
+
+const dateTime = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+export const formatDateTime = (value: string) =>
+  dateTime.format(new Date(value));
