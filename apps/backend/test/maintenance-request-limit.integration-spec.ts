@@ -1,5 +1,6 @@
 import "reflect-metadata";
 
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -11,6 +12,7 @@ import {
 
 import {
   createHarness,
+  HOUR,
   inputFor,
   type GraphqlBody,
 } from "./maintenance-request.fixtures";
@@ -39,7 +41,7 @@ describe.each([
   ["test", 500],
 ])("maintenance request query limit in %s", (environment, limit) => {
   const harness = createHarness();
-  const { household, graphql, read, submit } = harness;
+  const { household, createUnit, graphql, read, submit } = harness;
 
   let home: Awaited<ReturnType<typeof household>>;
 
@@ -80,6 +82,27 @@ describe.each([
       where: { id: open },
       data: { status: "NEEDS_INFORMATION" },
     });
+    const { propertyId } = await harness
+      .prisma()
+      .unit.findUniqueOrThrow({ where: { id: home.unit } });
+    const tenant = { name: "Test Tenant", email: "tenant@example.test" };
+    const { id: tenantId } = await harness
+      .prisma()
+      .tenant.create({ data: { ...tenant, unitId: home.unit } });
+    const token = "a-token-of-the-test";
+    await harness.prisma().invitation.create({
+      data: {
+        tenant: {
+          create: {
+            ...tenant,
+            unitId: await createUnit(home.manager, "House B"),
+          },
+        },
+        tokenHash: createHash("sha256").update(token).digest("hex"),
+        expiresAt: new Date(Date.now() + HOUR),
+      },
+    });
+    const property = { name: "House C", address: "1 Test Street" };
     // By operation: who calls it and with what. A new operation has to be added.
     const calls: Record<string, [string | null, object?]> = {
       Health: [null],
@@ -107,6 +130,16 @@ describe.each([
           },
         },
       ],
+      ManagedProperties: [home.manager],
+      CreateProperty: [home.manager, { input: property }],
+      UpdateProperty: [home.manager, { id: propertyId, input: property }],
+      CreateUnit: [home.manager, { propertyId, label: "Unit 2" }],
+      UpdateUnit: [home.manager, { id: home.unit, label: "Unit 3" }],
+      AddTenant: [home.manager, { unitId: home.unit, input: tenant }],
+      UpdateTenant: [home.manager, { id: tenantId, input: tenant }],
+      CreateInvitation: [home.manager, { tenantId }],
+      EndTenancy: [home.manager, { tenantId }],
+      AcceptInvitation: [home.tenant, { token }],
     };
     expect(Object.keys(calls).sort()).toEqual(Object.keys(operations).sort());
 

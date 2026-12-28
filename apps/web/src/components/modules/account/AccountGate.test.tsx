@@ -198,6 +198,10 @@ describe("AccountGate", () => {
         await screen.findByText("Your account is not linked yet"),
       ).toBeTruthy();
       expect(screen.getByText("anna@example.com")).toBeTruthy();
+      // Before the manager: the account may only lack the last click.
+      expect(document.body.textContent).toMatch(
+        /invitation link\? Open it again.*contact your property manager/,
+      );
       expect(screen.queryByText("Private")).toBeNull();
       expect(fake.replace).not.toHaveBeenCalled();
     },

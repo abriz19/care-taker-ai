@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { LoadingPage } from "~/components/ui/LoadingPage";
 import { Redirect } from "~/components/ui/Redirect";
+import { NOT_SET_UP } from "./credentials";
 import { PasswordResetForm } from "./PasswordResetForm";
 import { SignInForm } from "./SignInForm";
 import { useSession } from "./use-session";
@@ -22,7 +23,7 @@ export function SignIn() {
         {isResetting ? "Reset your password" : "Sign in"}
       </h1>
       {session.status === "unconfigured" ? (
-        <p>Sign-in is not set up on this website yet.</p>
+        <p>{NOT_SET_UP}</p>
       ) : isResetting ? (
         <PasswordResetForm
           email={email}

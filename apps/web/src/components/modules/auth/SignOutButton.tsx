@@ -1,11 +1,17 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/Button";
 import { useSignOut } from "./use-session";
 
-export function SignOutButton() {
+export function SignOutButton({
+  disabled = false,
+  children = "Sign out",
+}: {
+  disabled?: boolean;
+  children?: ReactNode;
+}) {
   const signOut = useSignOut();
   const [status, setStatus] = useState<"idle" | "pending" | "failed">("idle");
 
@@ -22,10 +28,10 @@ export function SignOutButton() {
   return (
     <>
       <Button
-        disabled={status === "pending"}
+        disabled={disabled || status === "pending"}
         onClick={() => void handleClick()}
       >
-        Sign out
+        {children}
       </Button>
       {status === "failed" && (
         <p role="alert" className="text-sm text-red-700">

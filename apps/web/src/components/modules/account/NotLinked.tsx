@@ -9,8 +9,12 @@ export function NotLinked({ email }: { email: string | null }) {
         property yet. That is why there is nothing to see here.
       </p>
       <p>
-        Please contact your property manager. Once your account is linked,
-        reload this page.
+        Do you have an invitation link? Open it again and accept the invitation
+        there.
+      </p>
+      <p>
+        Otherwise, please contact your property manager. Once your account is
+        linked, reload this page.
       </p>
       {email && (
         <p>

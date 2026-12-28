@@ -4,8 +4,8 @@ import { parseArgs } from "node:util";
 import { UserRole, type PrismaClient } from "@prisma/client";
 
 import { safeQuery } from "@infrastructure/prisma";
+import { setRoleIfNone } from "@shared/user";
 import { parseOrUsage, runScript } from "./run-script";
-import { setRoleIfNone } from "./set-role-if-none";
 
 const USAGE = "Usage: manager:add --uid <firebase uid>";
 
