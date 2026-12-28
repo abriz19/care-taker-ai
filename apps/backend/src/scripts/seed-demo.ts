@@ -5,8 +5,8 @@ import { UserRole, type Prisma, type PrismaClient } from "@prisma/client";
 
 import { AppEnvironment } from "@config";
 import { safeQuery } from "@infrastructure/prisma";
+import { setRoleIfNone } from "@shared/user";
 import { parseOrUsage, runScript } from "./run-script";
-import { setRoleIfNone } from "./set-role-if-none";
 
 const USAGE =
   "Usage: seed:demo --manager-uid <uid> --tenant-uid <uid> [--tenant-uid <uid> ...]";

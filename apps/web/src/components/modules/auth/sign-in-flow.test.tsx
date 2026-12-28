@@ -5,6 +5,7 @@
  *
  * jsdom has no IndexedDB, so the SDK stores the session in localStorage.
  */
+import { inspect } from "node:util";
 import {
   Profiler,
   useSyncExternalStore,
@@ -65,6 +66,17 @@ vi.mock("next/navigation", () => {
     useSearchParams: () => new URLSearchParams(),
   };
 });
+// A page load in the browser, which jsdom does not have.
+vi.mock("~/components/modules/invitation/open-page", () => ({
+  openPage: router.replace,
+}));
+
+interface Home {
+  id: string;
+  label: string;
+  propertyName: string;
+  propertyAddress: string;
+}
 
 interface Person {
   uid: string;
@@ -72,7 +84,15 @@ interface Person {
   email: string;
   password: string;
   role: UserRole | null;
+  homes: Home[];
 }
+
+const FLAT_1: Home = {
+  id: "unit-1",
+  label: "Flat 1",
+  propertyName: "Test House",
+  propertyAddress: "1 Test Street",
+};
 
 const person = (name: string, role: UserRole | null): Person => ({
   uid: `uid-${name}`,
@@ -80,6 +100,7 @@ const person = (name: string, role: UserRole | null): Person => ({
   email: `${name}@example.com`,
   password: `${name}-password`,
   role,
+  homes: role === "TENANT" ? [FLAT_1] : [],
 });
 
 const TENANT = person("tenant", "TENANT");
@@ -100,6 +121,10 @@ const NOT_LINKED = "Your account is not linked yet";
 const NOT_LOADED = "Your account could not be loaded";
 const TENANT_AREA = "Your requests";
 const MANAGER_AREA = "Maintenance requests";
+const NO_LONGER_VALID =
+  "This invitation link is no longer valid. Ask your property manager for a new one.";
+const MANAGER_ACCOUNT =
+  "This is a property manager account. Use another account to accept the invitation.";
 const TECHNICAL =
   /firebase|auth\/|googleapis|INVALID_|EMAIL_|_NOT_|TOO_MANY|USER_|API key|referer|TypeError|fetch/i;
 
@@ -121,11 +146,17 @@ interface Backend {
   /** Replaces the answer of the API. Null falls through to the normal one. */
   api: ((who: Person, body: string) => Promise<Response> | null) | null;
   tokens: Map<string, Person>;
+  /** Accounts that a test creates, or changes by accepting an invitation. */
+  registered: Person[];
+  /** Links by token, each with its home and who used it. */
+  invitations: Map<string, { home: Home; acceptedBy: string | null }>;
 }
 
 let backend: Backend;
 let commits: string[];
 let queryClient: QueryClient;
+
+const everybody = () => [...backend.registered, ...PEOPLE];
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
@@ -195,13 +226,31 @@ const listItem = (who: Person) => ({
   reviewReason: null,
   description: privateText(who),
   createdAt: "2026-01-01T00:00:00.000Z",
-  unit: {
-    id: "unit-1",
-    label: "Flat 1",
-    propertyName: "Test House",
-    propertyAddress: "1 Test Street",
-  },
+  unit: FLAT_1,
 });
+
+const apiError = (code: string, statusCode: number, message: string) =>
+  json({
+    data: null,
+    errors: [{ message, extensions: { code, statusCode } }],
+  });
+
+/** As the backend: works once, repeats for the same account, no managers. */
+function acceptInvitation(who: Person, body: string): Response {
+  const { variables } = JSON.parse(body) as { variables: { token: string } };
+  const invitation = backend.invitations.get(variables.token);
+  if (who.role === "PROPERTY_MANAGER") {
+    return apiError("CONFLICT", 409, MANAGER_ACCOUNT);
+  }
+  if (!invitation || ![null, who.uid].includes(invitation.acceptedBy)) {
+    return apiError("NOT_FOUND", 404, NO_LONGER_VALID);
+  }
+  if (!invitation.acceptedBy) who.homes = [...who.homes, invitation.home];
+  invitation.acceptedBy = who.uid;
+  who.role = "TENANT";
+
+  return json({ data: { acceptInvitation: userData(who) } });
+}
 
 /** The data queries of the two areas, each refused to the other role. */
 function areaData(who: Person, body: string): Response | null {
@@ -230,7 +279,7 @@ function areaData(who: Person, body: string): Response | null {
   return json({
     data:
       operation === "MyUnits"
-        ? { myUnits: [listItem(who).unit] }
+        ? { myUnits: who.homes }
         : operation === "MyMaintenanceRequests"
           ? { myMaintenanceRequests: [listItem(who)] }
           : {
@@ -251,7 +300,7 @@ function operationOf(body: string): string {
 
 function identity(action: string, body: string): Response {
   const request = JSON.parse(body) as Record<string, string | undefined>;
-  const byEmail = PEOPLE.find(({ email }) => email === request.email);
+  const byEmail = everybody().find(({ email }) => email === request.email);
   const refuse = (message: string) =>
     json({ error: { code: 400, message } }, 400);
 
@@ -271,6 +320,23 @@ function identity(action: string, body: string): Response {
       refreshToken: `refresh-${byEmail.uid}`,
       expiresIn: "3600",
       registered: true,
+    });
+  }
+  if (action === "signUp") {
+    if (byEmail) return refuse("EMAIL_EXISTS");
+    if ((request.password ?? "").length < 6) {
+      return refuse("WEAK_PASSWORD : Password should be at least 6 characters");
+    }
+    const name = request.email?.split("@")[0] ?? "";
+    const created = { ...person(name, null), password: request.password ?? "" };
+    backend.registered.push(created);
+
+    return json({
+      localId: created.uid,
+      email: created.email,
+      idToken: issueToken(created),
+      refreshToken: `refresh-${created.uid}`,
+      expiresIn: "3600",
     });
   }
   if (action === "sendOobCode") {
@@ -317,7 +383,7 @@ async function fakeFetch(
   if (url.startsWith(TOKEN_URL)) {
     if (backend.firebase) return backend.firebase();
     const refresh = new URLSearchParams(body).get("refresh_token");
-    const who = PEOPLE.find(({ uid }) => `refresh-${uid}` === refresh);
+    const who = everybody().find(({ uid }) => `refresh-${uid}` === refresh);
     if (!who) return firebaseError("INVALID_REFRESH_TOKEN")();
 
     return json({
@@ -342,6 +408,9 @@ async function fakeFetch(
     }
     const special = backend.api?.(who, body) ?? areaData(who, body);
     if (special) return special;
+    if (operationOf(body) === "AcceptInvitation") {
+      return acceptInvitation(who, body);
+    }
 
     return json({
       data: body.includes("syncCurrentUser")
@@ -390,6 +459,7 @@ async function openPage(path: string, extra?: () => Promise<ComponentType>) {
       import("~/app/requests/layout"),
       import("~/app/requests/new/page"),
     ),
+    "/invite": (await import("~/app/invite/page")).default,
     "/manage": await inArea(
       import("~/app/manage/layout"),
       import("~/app/manage/page"),
@@ -529,6 +599,8 @@ beforeEach(() => {
     firebase: null,
     api: null,
     tokens: new Map(),
+    registered: [],
+    invitations: new Map(),
   };
   vi.stubGlobal("fetch", fakeFetch);
   vi.stubEnv("NEXT_PUBLIC_API_URL", API_URL);
@@ -992,7 +1064,7 @@ describe("without the Firebase settings (AC6)", () => {
   );
 
   // What the build does when it prerenders a page: no window, no settings.
-  it.each(["", "sign-in/", "requests/", "manage/"])(
+  it.each(["", "sign-in/", "requests/", "manage/", "invite/"])(
     "renders the page /%s on the server",
     async (folder) => {
       vi.resetModules();
@@ -1002,6 +1074,7 @@ describe("without the Firebase settings (AC6)", () => {
       const pages = {
         "": async () => (await import("~/app/page")).default,
         "sign-in/": async () => (await import("~/app/sign-in/page")).default,
+        "invite/": async () => (await import("~/app/invite/page")).default,
         "requests/": () =>
           inArea(
             import("~/app/requests/layout"),
@@ -1026,4 +1099,447 @@ describe("without the Firebase settings (AC6)", () => {
       expect(backend.calls).toEqual([]);
     },
   );
+});
+
+describe("an invitation link", () => {
+  const TOKEN = "aB3_".repeat(10) + "x-9";
+  const FLAT_7: Home = { ...FLAT_1, id: "unit-7", label: "Flat 7" };
+  const NEW = person("newcomer", null);
+  const CONSOLE = ["log", "info", "warn", "error", "debug"] as const;
+  let logged: unknown[][];
+
+  const setAddress = (hash: string) =>
+    window.history.replaceState(null, "", `/invite${hash}`);
+  const openInvitation = async (hash = `#${TOKEN}`) => {
+    setAddress(hash);
+    await openPage("/invite");
+  };
+  const createAccount = async (password = NEW.password) => {
+    await screen.findByRole("button", { name: "Create account" });
+    type("Email address", NEW.email);
+    type("Password", password);
+    click("Create account");
+  };
+  const acceptButton = (who: Person) =>
+    screen.findByRole("button", { name: `Accept as ${who.email}` });
+  const accept = async (who: Person) =>
+    fireEvent.click(await acceptButton(who));
+  /** A copy, because accepting changes the account. */
+  const register = (who: Person) => {
+    const copy = { ...who };
+    backend.registered.push(copy);
+
+    return copy;
+  };
+  const identityCalls = (action: string) =>
+    backend.calls.filter(({ url }) => url.includes(`accounts:${action}`));
+
+  beforeEach(() => {
+    backend.invitations.set(TOKEN, { home: FLAT_7, acceptedBy: null });
+    logged = [];
+    for (const method of CONSOLE) {
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        logged.push(args);
+      });
+    }
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.history.replaceState(null, "", "/");
+    // Whatever a test did, only the one request may carry the token.
+    const seen = [
+      // An error can carry the request in its cause.
+      ...logged.flat().map((value) => inspect(value, { depth: 8 })),
+      storedSession(),
+      cached(),
+      ...backend.calls
+        .filter(({ body }) => !body.includes("mutation AcceptInvitation"))
+        .map((call) => JSON.stringify(call)),
+      ...backend.calls.map(({ url }) => url),
+    ];
+    expect(seen.filter((value) => String(value).includes(TOKEN))).toEqual([]);
+  });
+
+  it("takes a new tenant from the link to a request for the right home", async () => {
+    await openInvitation();
+    await createAccount();
+    await accept(NEW);
+    await heading(TENANT_AREA);
+
+    expect(operations()).toEqual([
+      "SyncCurrentUser",
+      "AcceptInvitation",
+      "SyncCurrentUser",
+      "MyMaintenanceRequests",
+    ]);
+    expect(window.location.href).not.toContain("#");
+    expect(backend.registered).toHaveLength(1);
+    act(() => router.replace("/requests/new"));
+    expect(await screen.findByText(/Flat 7, Test House/)).toBeTruthy();
+  });
+
+  it("adds a home to a tenant who signs in", async () => {
+    const tenant = register(TENANT);
+    await openInvitation();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "I already have an account" }),
+    );
+    await signInAs(tenant);
+    await accept(tenant);
+    await heading(TENANT_AREA);
+
+    expect(tenant.homes.map(({ label }) => label)).toEqual([
+      "Flat 1",
+      "Flat 7",
+    ]);
+  });
+
+  it("leads from an address in use to signing in, with the link kept", async () => {
+    const existing = register(NEW);
+    await openInvitation();
+    await createAccount("another-password");
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "There already is an account with this email address.",
+    );
+    expect(screen.getByLabelText<HTMLInputElement>("Email address").value).toBe(
+      NEW.email,
+    );
+    expect(window.location.hash).toBe(`#${TOKEN}`);
+    type("Password", NEW.password);
+    click("Sign in");
+    await accept(existing);
+    await heading(TENANT_AREA);
+    expect(backend.registered).toHaveLength(1);
+  });
+
+  it("finds the account again when the answer to its creation got lost", async () => {
+    await openInvitation();
+    // The account is stored, but the SDK cannot finish the sign-in.
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+      (input instanceof Request ? input.url : String(input)).includes(
+        "accounts:lookup",
+      )
+        ? offline()
+        : fakeFetch(input, init),
+    );
+    await createAccount();
+    expect((await screen.findByRole("alert")).textContent).toBe(NO_CONNECTION);
+    vi.stubGlobal("fetch", fakeFetch);
+    await createAccount();
+    await screen.findByText(/There already is an account/);
+    type("Password", NEW.password);
+    click("Sign in");
+    await accept(NEW);
+    await heading(TENANT_AREA);
+
+    expect(backend.registered).toHaveLength(1);
+  });
+
+  it.each([
+    ["SyncCurrentUser", "cannot be reached", offline],
+    ["AcceptInvitation", "cannot be reached", offline],
+    [
+      "AcceptInvitation",
+      "fails",
+      () => Promise.resolve(new Response("", { status: 502 })),
+    ],
+    [
+      "AcceptInvitation",
+      "has no database",
+      () =>
+        Promise.resolve(
+          apiError("SERVICE_UNAVAILABLE", 503, "The database is unavailable."),
+        ),
+    ],
+  ])(
+    "keeps link and account when %s %s, and works the second time",
+    async (operation, _case, respond) => {
+      await openInvitation();
+      await createAccount();
+      await acceptButton(NEW);
+      backend.api = (_who, body) =>
+        operationOf(body) === operation ? respond() : null;
+      await accept(NEW);
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain(
+        "Your invitation is not lost: accept it again on this page.",
+      );
+      await waitFor(() => expect(document.activeElement).toBe(alert));
+      expect(window.location.hash).toBe(`#${TOKEN}`);
+      backend.api = null;
+      await accept(NEW);
+      await heading(TENANT_AREA);
+      expect(identityCalls("signUp")).toHaveLength(1);
+    },
+  );
+
+  it("works again when the answer to a successful accept got lost", async () => {
+    await openInvitation();
+    await createAccount();
+    await acceptButton(NEW);
+    backend.api = (who, body) => {
+      if (operationOf(body) !== "AcceptInvitation") return null;
+      acceptInvitation(who, body);
+
+      return offline();
+    };
+    await accept(NEW);
+    await screen.findByRole("alert");
+    backend.api = null;
+    await accept(NEW);
+    await heading(TENANT_AREA);
+
+    expect(backend.registered[0]?.homes).toEqual([FLAT_7]);
+  });
+
+  it.each(["SyncCurrentUser", "AcceptInvitation"])(
+    "stops waiting when %s is never answered, and sends nothing afterwards",
+    async (operation) => {
+      await openInvitation();
+      await createAccount();
+      const button = await acceptButton(NEW);
+      // As the browser's fetch: silent until it is aborted.
+      vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
+        typeof init?.body === "string" && init.body.includes(operation)
+          ? new Promise((_resolve, reject) => {
+              init.signal?.addEventListener("abort", () =>
+                reject(new DOMException("Aborted", "AbortError")),
+              );
+            })
+          : fakeFetch(input, init),
+      );
+      vi.useFakeTimers();
+      fireEvent.click(button);
+      await act(() => vi.advanceTimersByTimeAsync(29_000));
+      expect(screen.getByRole("button", { name: "Accepting…" })).toBeTruthy();
+      await act(() => vi.advanceTimersByTimeAsync(1_500));
+
+      expect(screen.getByRole("alert").textContent).toBe(
+        "The server did not answer in time. Your home may already be linked to this account, so accept again with this account before you use another one.",
+      );
+      expect(
+        screen.getByRole<HTMLButtonElement>("button", {
+          name: "Use another account",
+        }).disabled,
+      ).toBe(false);
+      expect(backend.invitations.get(TOKEN)?.acceptedBy).toBeNull();
+      vi.useRealTimers();
+      vi.stubGlobal("fetch", fakeFetch);
+      await accept(NEW);
+      await heading(TENANT_AREA);
+    },
+  );
+
+  it("tells who is no longer signed in to sign in again", async () => {
+    await openInvitation();
+    await createAccount();
+    await acceptButton(NEW);
+    backend.api = () =>
+      Promise.resolve(apiError("UNAUTHORIZED", 401, "Sign in to continue."));
+    await accept(NEW);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Your sign-in is no longer valid. Choose “Use another account” and sign in again.",
+    );
+    expect(window.location.hash).toBe(`#${TOKEN}`);
+  });
+
+  const accountText = () =>
+    screen.getByText(/You are signed in as/).closest("p");
+
+  it("tells about the step that is left after creating an account", async () => {
+    await openInvitation();
+    await createAccount();
+    await acceptButton(NEW);
+
+    await waitFor(() => expect(document.activeElement).toBe(accountText()));
+    expect(accountText()?.textContent).toBe(
+      `You are signed in as ${NEW.email}. One step is left: accept the invitation to link your home to this account.`,
+    );
+  });
+
+  it("tells about the step that is left after signing in", async () => {
+    const tenant = register(TENANT);
+    await openInvitation();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "I already have an account" }),
+    );
+    await signInAs(tenant);
+    await acceptButton(tenant);
+
+    await waitFor(() => expect(document.activeElement).toBe(accountText()));
+  });
+
+  it("accepts nothing for who is signed in already, until the click", async () => {
+    await signedIn(TENANT);
+    await closePage();
+    backend.calls = [];
+    await openInvitation();
+    await acceptButton(TENANT);
+
+    // The page has just opened: no form had the focus.
+    expect(document.activeElement).toBe(document.body);
+    expect(text()).toContain(`You are signed in as ${TENANT.email}`);
+    expect(apiCalls()).toEqual([]);
+  });
+
+  it("lets another person take over on a shared computer", async () => {
+    await signedIn(UNLINKED);
+    await closePage();
+    await openInvitation();
+    await acceptButton(UNLINKED);
+    backend.calls = [];
+    click("Use another account");
+    await createAccount();
+    await accept(NEW);
+    await heading(TENANT_AREA);
+
+    expect(backend.invitations.get(TOKEN)?.acceptedBy).toBe(NEW.uid);
+    expect(apiCalls().every((call) => tokenOwner(call)?.uid === NEW.uid)).toBe(
+      true,
+    );
+  });
+
+  it("sends nothing when the signed-in account is not the one on the button", async () => {
+    await signedIn(TENANT);
+    await closePage();
+    await openInvitation();
+    await acceptButton(TENANT);
+    backend.calls = [];
+    const { acceptInvitation: acceptAs } =
+      await import("~/components/modules/invitation/accept-invitation");
+
+    // The click can come before the page shows that the account has changed.
+    await expect(acceptAs(TOKEN, NEW.uid)).resolves.toBe(
+      "Another account is signed in now. Reload the page and check the account.",
+    );
+    expect(apiCalls()).toEqual([]);
+  });
+
+  it("links the account of the click when another one signs in meanwhile", async () => {
+    const clicked = register(NEW);
+    const held = deferred();
+    await openInvitation();
+    fireEvent.click(
+      await screen.findByRole("button", { name: "I already have an account" }),
+    );
+    await signInAs(clicked);
+    await acceptButton(clicked);
+    backend.api = (_who, body) =>
+      operationOf(body) === "SyncCurrentUser" && apiCalls().length === 1
+        ? held.promise.then(() =>
+            json({ data: { syncCurrentUser: userData(clicked) } }),
+          )
+        : null;
+    await accept(clicked);
+    await waitFor(() => expect(apiCalls()).toHaveLength(1));
+    // As from another tab.
+    const { getFirebaseAuth } = await import("~/libs/firebase");
+    const { signInWithEmailAndPassword } = await import("firebase/auth");
+    const auth = getFirebaseAuth();
+    if (!auth) throw new Error("Firebase is not set up");
+    await act(() =>
+      signInWithEmailAndPassword(auth, UNLINKED.email, UNLINKED.password),
+    );
+    await acceptButton(UNLINKED);
+    held.release();
+
+    await waitFor(() =>
+      expect(backend.invitations.get(TOKEN)?.acceptedBy).toBe(clicked.uid),
+    );
+    const accepting = apiCalls().filter(({ body }) =>
+      body.includes("AcceptInvitation"),
+    );
+    expect(accepting.map(tokenOwner)).toEqual([clicked]);
+  });
+
+  it("shows the server's answer for a link that no longer works", async () => {
+    backend.invitations.clear();
+    await openInvitation();
+    await createAccount();
+    await accept(NEW);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      NO_LONGER_VALID,
+    );
+    expect(router.state.path).toBe("/invite");
+    // A new link in the same tab starts afresh.
+    backend.invitations.set(TOKEN, { home: FLAT_7, acceptedBy: null });
+    const other = TOKEN.replaceAll("a", "c");
+    backend.invitations.set(other, { home: FLAT_7, acceptedBy: null });
+    act(() => {
+      setAddress(`#${other}`);
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await accept(NEW);
+    await heading(TENANT_AREA);
+    expect(backend.invitations.get(other)?.acceptedBy).toBe(NEW.uid);
+  });
+
+  it("refuses a manager and offers another account", async () => {
+    await signedIn(MANAGER);
+    await closePage();
+    await openInvitation();
+    await accept(MANAGER);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      MANAGER_ACCOUNT,
+    );
+    click("Use another account");
+    await screen.findByRole("button", { name: "Create account" });
+    expect(window.location.hash).toBe(`#${TOKEN}`);
+  });
+
+  it("sends one request however often the button is used", async () => {
+    await openInvitation();
+    await createAccount();
+    const button = await acceptButton(NEW);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await heading(TENANT_AREA);
+
+    expect(
+      operations().filter((operation) => operation === "AcceptInvitation"),
+    ).toHaveLength(1);
+  });
+
+  it.each(["", "#", "#short", `#${TOKEN}x`, `#${TOKEN.slice(1)}`])(
+    "says that a link ending in %j is incomplete, without any request",
+    async (hash) => {
+      await openInvitation(hash);
+      await heading("This invitation link is incomplete");
+
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(backend.calls).toEqual([]);
+    },
+  );
+
+  it("reads a link to which a messenger added something", async () => {
+    await openInvitation(`#${TOKEN}&utm_source=mail`);
+    await createAccount();
+    await accept(NEW);
+
+    await heading(TENANT_AREA);
+  });
+
+  it("says so when sign-in is not set up", async () => {
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_API_KEY", "");
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN", "");
+    vi.stubEnv("NEXT_PUBLIC_FIREBASE_PROJECT_ID", "");
+    await openInvitation();
+
+    await screen.findByText("Sign-in is not set up on this website yet.");
+  });
+
+  it("is not indexed and sends no referrer", async () => {
+    const { metadata } = await import("~/app/invite/page");
+
+    expect(metadata).toMatchObject({
+      robots: { index: false, follow: false },
+      referrer: "no-referrer",
+    });
+  });
 });

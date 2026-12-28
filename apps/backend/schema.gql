@@ -11,6 +11,13 @@ enum ActivityType {
   TRIAGE_STARTED
 }
 
+type CreatedInvitation {
+  expiresAt: DateTime!
+
+  """Returned once. It cannot be read again."""
+  token: String!
+}
+
 enum DatabaseStatus {
   DOWN
   UP
@@ -64,6 +71,13 @@ type ManagedMaintenanceRequest {
   visitWindows: [VisitWindow!]!
 }
 
+type ManagedProperty {
+  address: String!
+  id: ID!
+  name: String!
+  units: [ManagedUnit!]!
+}
+
 input ManagedRequestFilter {
   status: RequestStatus
   urgency: Urgency
@@ -84,9 +98,49 @@ type ManagedRequestSummary {
   urgency: Urgency
 }
 
+type ManagedTenant {
+  access: TenantAccess!
+  email: String!
+  id: ID!
+
+  """Set for INVITED and INVITATION_EXPIRED."""
+  invitationExpiresAt: DateTime
+  name: String!
+  phone: String
+}
+
+type ManagedUnit {
+  id: ID!
+  label: String!
+  tenants: [ManagedTenant!]!
+}
+
 type Mutation {
+  """
+  For any account except a manager's. A repeat by the same account succeeds.
+  """
+  acceptInvitation(token: String!): User!
+  addTenant(input: TenantInput!, unitId: ID!): ManagedTenant!
+
+  """Makes earlier links of this tenant invalid."""
+  createInvitation(tenantId: ID!): CreatedInvitation!
+  createProperty(input: PropertyInput!): ManagedProperty!
+  createUnit(label: String!, propertyId: ID!): ManagedUnit!
+
+  """Stops the tenant's access. A repeat changes nothing."""
+  endTenancy(tenantId: ID!): ManagedTenant!
   submitMaintenanceRequest(input: SubmitMaintenanceRequestInput!): TenantMaintenanceRequest!
   syncCurrentUser: User!
+  updateProperty(id: ID!, input: PropertyInput!): ManagedProperty!
+
+  """Changes the details, never the tenant's access."""
+  updateTenant(id: ID!, input: TenantInput!): ManagedTenant!
+  updateUnit(id: ID!, label: String!): ManagedUnit!
+}
+
+input PropertyInput {
+  address: String!
+  name: String!
 }
 
 type Query {
@@ -95,6 +149,7 @@ type Query {
 
   """25 per page, emergencies first."""
   managedMaintenanceRequests(filter: ManagedRequestFilter, page: Int! = 1): ManagedRequestPage!
+  managedProperties: [ManagedProperty!]!
   me: User!
   myMaintenanceRequest(id: ID!): TenantMaintenanceRequest!
 
@@ -156,6 +211,20 @@ input SubmitMaintenanceRequestInput {
 
   """At least one, unless a danger is reported."""
   visitWindows: [VisitWindowInput!]!
+}
+
+enum TenantAccess {
+  ACTIVE
+  ENDED
+  INVITATION_EXPIRED
+  INVITED
+  NOT_INVITED
+}
+
+input TenantInput {
+  email: String!
+  name: String!
+  phone: String
 }
 
 type TenantMaintenanceRequest {

@@ -1,0 +1,89 @@
+fragment ManagedTenantFields on ManagedTenant {
+  id
+  name
+  email
+  phone
+  access
+  invitationExpiresAt
+}
+
+fragment ManagedUnitFields on ManagedUnit {
+  id
+  label
+  tenants {
+    ...ManagedTenantFields
+  }
+}
+
+fragment ManagedPropertyFields on ManagedProperty {
+  id
+  name
+  address
+  units {
+    ...ManagedUnitFields
+  }
+}
+
+query ManagedProperties {
+  managedProperties {
+    ...ManagedPropertyFields
+  }
+}
+
+mutation CreateProperty($input: PropertyInput!) {
+  createProperty(input: $input) {
+    ...ManagedPropertyFields
+  }
+}
+
+mutation UpdateProperty($id: ID!, $input: PropertyInput!) {
+  updateProperty(id: $id, input: $input) {
+    ...ManagedPropertyFields
+  }
+}
+
+mutation CreateUnit($propertyId: ID!, $label: String!) {
+  createUnit(propertyId: $propertyId, label: $label) {
+    ...ManagedUnitFields
+  }
+}
+
+mutation UpdateUnit($id: ID!, $label: String!) {
+  updateUnit(id: $id, label: $label) {
+    ...ManagedUnitFields
+  }
+}
+
+mutation AddTenant($unitId: ID!, $input: TenantInput!) {
+  addTenant(unitId: $unitId, input: $input) {
+    ...ManagedTenantFields
+  }
+}
+
+mutation UpdateTenant($id: ID!, $input: TenantInput!) {
+  updateTenant(id: $id, input: $input) {
+    ...ManagedTenantFields
+  }
+}
+
+mutation CreateInvitation($tenantId: ID!) {
+  createInvitation(tenantId: $tenantId) {
+    token
+    expiresAt
+  }
+}
+
+mutation EndTenancy($tenantId: ID!) {
+  endTenancy(tenantId: $tenantId) {
+    ...ManagedTenantFields
+  }
+}
+
+mutation AcceptInvitation($token: String!) {
+  acceptInvitation(token: $token) {
+    id
+    email
+    role
+    createdAt
+  }
+}
