@@ -1,6 +1,10 @@
 import type { Prisma } from "@prisma/client";
 
-import { QUESTIONS, type ClarificationKind } from "../domain";
+import { QUESTIONS, reviewPermission } from "../domain";
+import {
+  toClarificationView,
+  type ClarificationView,
+} from "./clarification-view";
 import { toUnitView, UNIT_SELECT, type UnitView } from "./unit-view";
 
 export const MANAGED_SUMMARY_SELECT = {
@@ -85,14 +89,10 @@ export type ManagedRequest = Omit<
   "unit" | "activities" | "triageResults" | "clarifications"
 > & {
   unit: UnitView;
+  reviewable: boolean;
   /** Of the latest round that has one. */
   triage: Triage | null;
-  clarifications: {
-    id: string;
-    question: string;
-    kind: ClarificationKind;
-    answer: string | null;
-  }[];
+  clarifications: ClarificationView[];
   activities: (Omit<ActivityRow, "actorUserId"> & { byUser: boolean })[];
 };
 
@@ -118,13 +118,9 @@ export const toManagedRequest = ({
 }: RequestRow): ManagedRequest => ({
   ...request,
   unit: toUnitView(unit),
+  reviewable: reviewPermission(request).reviewable,
   triage: triageResults[0] ? toTriage(triageResults[0]) : null,
-  clarifications: clarifications.map(({ id, key, answer }) => ({
-    id,
-    question: QUESTIONS[key].text,
-    kind: QUESTIONS[key].kind,
-    answer,
-  })),
+  clarifications: clarifications.map(toClarificationView),
   activities: activities.map(({ actorUserId, ...activity }) => ({
     ...activity,
     byUser: actorUserId !== null,

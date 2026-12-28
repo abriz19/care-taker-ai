@@ -1,9 +1,14 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
+
+import type { TenantRequestFieldsFragment } from "@abriz/types";
 
 import { formatDateTime, STATUS_TEXT } from "./labels";
+import { useTakesLateEmergencies } from "./late-emergency";
 import { LoadFailed } from "./LoadFailed";
+import { QuestionForm } from "./QuestionForm";
 import { SafetyGuidanceList } from "./SafetyGuidanceList";
 import { useMyRequest } from "./use-tenant-requests";
 
@@ -16,12 +21,34 @@ export function RequestDetail({ id }: { id: string }) {
   // The status check can be ahead of the request, which carries the guidance.
   const isGuidanceMissing =
     status === "EMERGENCY" && !request?.safetyGuidance.length;
+  // Of other reports, whose answer came after the tenant had left their page.
+  const [others, setOthers] = useState<TenantRequestFieldsFragment[]>([]);
+  useTakesLateEmergencies((other) => {
+    setOthers((current) => [other, ...current]);
+
+    return true;
+  });
+  const guidance = [...others, ...(request ? [request] : [])].flatMap(
+    ({ safetyGuidance }) => safetyGuidance,
+  );
+  // A report can be answered more than once.
+  const otherIds = [...new Set(others.map((other) => other.id))].filter(
+    (otherId) => otherId !== id,
+  );
 
   return (
     <>
-      {request && request.safetyGuidance.length > 0 && (
-        <SafetyGuidanceList guidance={request.safetyGuidance} headingAs="h2" />
+      {guidance.length > 0 && (
+        <SafetyGuidanceList guidance={guidance} headingAs="h2" />
       )}
+      {otherIds.map((otherId) => (
+        <p key={otherId} className="font-semibold text-red-800">
+          The advice above is also about another report you sent.{" "}
+          <Link href={`/requests/${otherId}`} className="underline">
+            View that report
+          </Link>
+        </p>
+      ))}
       {/* inline-block, or the gap to the guidance above it is lost. */}
       <Link href="/requests" className="inline-block underline">
         Back to your requests
@@ -46,6 +73,13 @@ export function RequestDetail({ id }: { id: string }) {
       </div>
       {request && (
         <>
+          <QuestionForm
+            key={request.id}
+            requestId={request.id}
+            status={request.status}
+            openQuestions={request.openQuestions}
+            onRefused={() => void refetch()}
+          />
           {isStatusStale && (
             <p className="text-sm text-red-700">
               The status could not be updated. It will be tried again.
@@ -60,7 +94,7 @@ export function RequestDetail({ id }: { id: string }) {
             </div>
             <div>
               <dt>Home</dt>
-              <dd>
+              <dd className="break-words">
                 {request.unit.label}, {request.unit.propertyName},{" "}
                 {request.unit.propertyAddress}
               </dd>

@@ -1,4 +1,7 @@
+import { HttpException, InternalServerErrorException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
+
+import { toHttpException } from "@infrastructure/prisma";
 
 const SUBMISSION_INDEX =
   "maintenance_requests_tenant_user_id_submission_id_key";
@@ -40,4 +43,13 @@ export function describeError(error: unknown): {
   );
 
   return { error: error.name, code: found };
+}
+
+/** Database errors can quote the row, and the exception filter logs messages of unknown errors. */
+export function withoutTenantText(error: unknown): HttpException {
+  const known = toHttpException(error);
+
+  return known instanceof HttpException
+    ? known
+    : new InternalServerErrorException("An unexpected error occurred.");
 }

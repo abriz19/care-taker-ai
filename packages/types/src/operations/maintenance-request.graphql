@@ -27,6 +27,12 @@ fragment TenantRequestFields on TenantMaintenanceRequest {
     title
     steps
   }
+  openQuestions {
+    id
+    question
+    kind
+    answer
+  }
 }
 
 fragment ManagedRequestFields on ManagedMaintenanceRequest {
@@ -35,6 +41,7 @@ fragment ManagedRequestFields on ManagedMaintenanceRequest {
   urgency
   category
   reviewReason
+  reviewable
   hazards
   safetyRules
   description
@@ -138,5 +145,17 @@ query ManagedMaintenanceRequest($id: ID!) {
 mutation SubmitMaintenanceRequest($input: SubmitMaintenanceRequestInput!) {
   submitMaintenanceRequest(input: $input) {
     ...TenantRequestFields
+  }
+}
+
+mutation AnswerClarifications($input: AnswerClarificationsInput!) {
+  answerClarifications(input: $input) {
+    ...TenantRequestFields
+  }
+}
+
+mutation ReviewMaintenanceRequest($input: ReviewMaintenanceRequestInput!) {
+  reviewMaintenanceRequest(input: $input) {
+    ...ManagedRequestFields
   }
 }

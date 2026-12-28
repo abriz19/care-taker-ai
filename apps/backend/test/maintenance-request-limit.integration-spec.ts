@@ -60,6 +60,26 @@ describe.each([
 
   it("runs every operation of the clients", async () => {
     const { id } = await submit(home.tenant, home.unit);
+    const { id: asking } = await submit(home.tenant, home.unit);
+    const { clarifications } = await harness
+      .prisma()
+      .maintenanceRequest.update({
+        where: { id: asking },
+        data: {
+          status: "NEEDS_INFORMATION",
+          clarifications: { create: { round: 1, key: "WHEN_STARTED" } },
+        },
+        select: { clarifications: true },
+      });
+    const answers = clarifications.map((asked) => ({
+      clarificationId: asked.id,
+      answer: "Today",
+    }));
+    const { id: open } = await submit(home.tenant, home.unit);
+    const { updatedAt } = await harness.prisma().maintenanceRequest.update({
+      where: { id: open },
+      data: { status: "NEEDS_INFORMATION" },
+    });
     // By operation: who calls it and with what. A new operation has to be added.
     const calls: Record<string, [string | null, object?]> = {
       Health: [null],
@@ -72,6 +92,21 @@ describe.each([
       SubmitMaintenanceRequest: [home.tenant, { input: inputFor(home.unit) }],
       ManagedMaintenanceRequests: [home.manager, { page: 1 }],
       ManagedMaintenanceRequest: [home.manager, { id }],
+      AnswerClarifications: [
+        home.tenant,
+        { input: { requestId: asking, answers } },
+      ],
+      ReviewMaintenanceRequest: [
+        home.manager,
+        {
+          input: {
+            requestId: open,
+            category: "GENERAL",
+            urgency: "ROUTINE",
+            seenUpdatedAt: updatedAt,
+          },
+        },
+      ],
     };
     expect(Object.keys(calls).sort()).toEqual(Object.keys(operations).sort());
 

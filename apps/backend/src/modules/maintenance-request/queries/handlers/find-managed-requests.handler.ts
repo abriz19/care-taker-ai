@@ -1,5 +1,5 @@
 import { QueryHandler, type IQueryHandler } from "@nestjs/cqrs";
-import { UserRole, type Prisma } from "@prisma/client";
+import { RequestStatus, UserRole, type Prisma } from "@prisma/client";
 
 import { PrismaService } from "@infrastructure/prisma";
 import { UserAccessService } from "@shared/user";
@@ -12,10 +12,12 @@ import { FindManagedRequestsQuery } from "../impl/find-managed-requests.query";
 
 const PAGE_SIZE = 25;
 
-const reviewReasonFor = (needsReview: boolean | null | undefined) => {
-  if (needsReview === true) return { not: null };
-
-  return needsReview === false ? null : undefined;
+/** What a person can decide now, because the AI or the tenant left it open. */
+const NEEDS_REVIEW: Prisma.MaintenanceRequestWhereInput = {
+  OR: [
+    { reviewReason: { not: null } },
+    { status: RequestStatus.NEEDS_INFORMATION },
+  ],
 };
 
 @QueryHandler(FindManagedRequestsQuery)
@@ -38,7 +40,8 @@ export class FindManagedRequestsHandler implements IQueryHandler<FindManagedRequ
       // An explicit null means "no filter", not "is empty".
       status: filter?.status ?? undefined,
       urgency: filter?.urgency ?? undefined,
-      reviewReason: reviewReasonFor(filter?.needsReview),
+      ...(filter?.needsReview === true && NEEDS_REVIEW),
+      ...(filter?.needsReview === false && { NOT: NEEDS_REVIEW }),
     };
     const [rows, totalCount] = await Promise.all([
       this.prismaService.maintenanceRequest.findMany({

@@ -113,7 +113,6 @@ describe("TriageWorker", () => {
   it.each([
     ["no JSON", undefined],
     ["another shape", { ...output, urgency: "zz-text" }],
-    ["a text the database refuses", { ...output, suspectedCause: "a\0b" }],
   ])("retries an invalid answer: %s", async (_case, answer) => {
     claim.mockResolvedValue(claimWith(1));
     generateJson.mockResolvedValue(answer);

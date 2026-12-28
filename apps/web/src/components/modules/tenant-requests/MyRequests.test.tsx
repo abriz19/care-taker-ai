@@ -24,8 +24,11 @@ import {
 import { MyRequests } from "./MyRequests";
 import { RequestDetail } from "./RequestDetail";
 
-const fake = vi.hoisted(() => ({ request: vi.fn() }));
+const fake = vi.hoisted(() => ({ push: vi.fn(), request: vi.fn() }));
 
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: fake.push }),
+}));
 vi.mock("~/libs/api/client", () => ({ apiClient: { request: fake.request } }));
 
 const stored = (
@@ -49,6 +52,7 @@ const stored = (
     status === "EMERGENCY"
       ? [{ title: "Possible fire", steps: ["Leave the building now."] }]
       : [],
+  openQuestions: [],
   createdAt: "2030-01-01T09:00:00.000Z",
   updatedAt,
 });
@@ -120,11 +124,7 @@ describe("the tenant's requests", () => {
     );
     renderWithClient(<MyRequests />);
 
-    await vi.waitFor(() =>
-      expect(screen.getByRole("alert").textContent).toBe(
-        "Could not reach the server.",
-      ),
-    );
+    expect(await screen.findByText("Could not reach the server.")).toBeTruthy();
   });
 
   it("shows the guidance of an emergency", async () => {
@@ -204,16 +204,6 @@ describe("the tenant's requests", () => {
     expect(callsTo(MyMaintenanceRequestDocument)).toBe(4);
   });
 
-  it("asks nothing of the tenant while questions cannot be answered", async () => {
-    serve(stored("NEEDS_INFORMATION"));
-    renderWithClient(<RequestDetail id="request-1" />);
-
-    expect(await screen.findByText("Being assessed")).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toBe(
-      "Status: Being assessedYour request is being assessed.",
-    );
-  });
-
   it("says that a mistyped address leads nowhere, in plain words", async () => {
     fake.request.mockRejectedValue(
       new ApiError("request", "Validation failed (uuid is expected)"),
@@ -257,14 +247,17 @@ describe("the tenant's requests", () => {
     expect(fake.request.mock.calls.length).toBe(calls);
   });
 
-  it("asks for no status once nothing can follow", async () => {
+  it("still learns of an emergency after a request was ready", async () => {
     vi.useFakeTimers();
-    serve(stored("READY_FOR_DISPATCH"));
+    const server = serve(stored("READY_FOR_DISPATCH"));
     renderWithClient(<RequestDetail id="request-1" />);
-    await wait(120_000);
+    await wait(100);
 
-    expect(screen.getByText("Ready to be scheduled")).toBeTruthy();
-    expect(callsTo(MyMaintenanceRequestStatusDocument)).toBe(0);
+    server.current = stored("EMERGENCY", "2030-01-01T10:00:00.000Z");
+    await wait(30_000);
+
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    expect(document.activeElement).toBe(guidanceRegion());
   });
 
   it("loads the list when trying again succeeds", async () => {
@@ -280,7 +273,7 @@ describe("the tenant's requests", () => {
     expect(
       await screen.findByRole("link", { name: /The tap drips/ }),
     ).toBeTruthy();
-    expect(screen.getByRole("alert").textContent).toBe("");
+    expect(screen.queryByText("Could not reach the server.")).toBeNull();
   });
 
   it("says that a request was not found", async () => {

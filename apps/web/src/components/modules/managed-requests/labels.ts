@@ -58,6 +58,12 @@ export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   LOW_CONFIDENCE: "The AI is not sure",
 };
 
+export const YES_NO_LABELS: Record<string, string> = {
+  YES: "Yes",
+  NO: "No",
+  NOT_SURE: "Not sure",
+};
+
 /** The API can know values that this app does not know yet. */
 export const labelOf = (
   labels: Record<string, string>,
@@ -98,6 +104,12 @@ const RULE_LABELS: Record<string, string> = {
   WATER_GUSHING: "The text mentions gushing water",
   SEWAGE: "The text mentions sewage",
   COLLAPSE: "The text mentions a collapse or serious damage to the building",
+  ANSWER_SMELL_OF_GAS: "The tenant did not rule out a smell of gas",
+  ANSWER_SMOKE_OR_BURNING: "The tenant did not rule out smoke or burning",
+  ANSWER_SPARKS_OR_SHOCK:
+    "The tenant did not rule out sparks or an electric shock",
+  ANSWER_WATER_NEAR_ELECTRICS:
+    "The tenant did not rule out water near electrics",
   ...Object.fromEntries(
     Object.entries(HAZARD_LABELS).map(([hazard, label]) => [
       `REPORTED_${hazard}`,

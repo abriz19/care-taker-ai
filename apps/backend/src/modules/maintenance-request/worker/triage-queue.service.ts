@@ -8,6 +8,7 @@ import {
 
 import { PrismaService } from "@infrastructure/prisma";
 import { assertTransition, decideTriage, type TriageOutput } from "../domain";
+import { after, lockRequest } from "../services/request-row";
 import type { TriageSubject } from "../services/triage-prompt";
 import { triageKey } from "../services/triage-task";
 
@@ -66,10 +67,6 @@ const IS_DUE = Prisma.sql`t.type = 'TRIAGE_REQUEST'
   AND (t.attempts = 0 OR t.run_at <= now())
   AND (t.locked_until IS NULL OR t.locked_until <= now())
   AND ${AWAITS_TRIAGE}`;
-
-/** Clients notice a change by a later updatedAt, also when two servers' clocks differ. */
-const after = (previous: Date): Date =>
-  new Date(Math.max(Date.now(), previous.getTime() + 1));
 
 /**
  * The triage tasks in PostgreSQL. A result is written with the request row locked.
@@ -175,14 +172,16 @@ export class TriageQueue {
         });
       if (status === RequestStatus.SUBMITTED) {
         assertTransition(status, RequestStatus.TRIAGING);
+        const startedAt = after(updatedAt);
         await tx.maintenanceRequest.update({
           where: { id: task.requestId },
           data: {
             status: RequestStatus.TRIAGING,
-            updatedAt: after(updatedAt),
+            updatedAt: startedAt,
             activities: {
               create: {
                 type: ActivityType.TRIAGE_STARTED,
+                createdAt: startedAt,
                 fromStatus: status,
                 toStatus: RequestStatus.TRIAGING,
               },
@@ -221,9 +220,7 @@ export class TriageQueue {
     model: string,
   ): Promise<void> {
     return this.prismaService.$transaction(async (tx) => {
-      await tx.$queryRaw`
-        SELECT id FROM maintenance_requests
-        WHERE id = ${requestId}::uuid FOR UPDATE`;
+      await lockRequest(tx, requestId);
       const task = await tx.scheduledTask.findUnique({
         where: { id: taskId },
         select: {
@@ -298,6 +295,7 @@ export class TriageQueue {
           : decision.status;
       const isChanged = status !== request.status;
       if (isChanged) assertTransition(request.status, status);
+      const updatedAt = after(request.updatedAt);
 
       await tx.maintenanceRequest.update({
         where: { id: requestId },
@@ -307,7 +305,7 @@ export class TriageQueue {
           category: decision.category,
           reviewReason: decision.reviewReason,
           hazards: [...new Set([...request.hazards, ...decision.hazards])],
-          updatedAt: after(request.updatedAt),
+          updatedAt,
           ...(!failed && {
             triageResults: { create: { ...result, round, model } },
           }),
@@ -319,6 +317,7 @@ export class TriageQueue {
               type: failed
                 ? ActivityType.TRIAGE_FAILED
                 : ActivityType.TRIAGE_COMPLETED,
+              createdAt: updatedAt,
               ...(isChanged && {
                 fromStatus: request.status,
                 toStatus: status,

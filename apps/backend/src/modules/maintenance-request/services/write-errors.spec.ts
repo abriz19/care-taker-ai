@@ -1,6 +1,6 @@
 import { Prisma } from "@prisma/client";
 
-import { describeError, isRepeatedSubmission } from "./submit-errors";
+import { describeError, isRepeatedSubmission } from "./write-errors";
 
 const known = (code: string, index?: string) =>
   new Prisma.PrismaClientKnownRequestError("secret detail", {

@@ -33,6 +33,7 @@ import {
 } from "./form-data";
 import { HAZARD_CHOICES } from "./labels";
 import { SavedNotice } from "./SavedNotice";
+import { isTypingAgain } from "./typing";
 import { useSubmitRequest, type SubmitAnswer } from "./use-tenant-requests";
 
 type Errors = Record<string, string>;
@@ -47,6 +48,10 @@ interface Failure {
 const SLOW_AFTER = 10_000;
 
 const NOT_SENT: Failure = { heading: "Your request was not sent" };
+const HOME_GONE: Failure = {
+  heading: "This home is no longer linked to your account",
+  message: "Check which home is chosen before you send again.",
+};
 // Without an answer the request may have been stored all the same.
 const UNCONFIRMED =
   "We could not confirm that your request was sent. Please send it again.";
@@ -216,7 +221,9 @@ export function RequestForm({
   noticeRef,
   saved,
   contentRef,
+  onTyped,
   onAnswer,
+  onRefused,
 }: {
   units: UnitFieldsFragment[];
   /** The page's emergency notice, which a failure brings into view. */
@@ -225,7 +232,11 @@ export function RequestForm({
   saved: SubmitAnswer | undefined;
   /** Kept up to date with what the form would send. */
   contentRef: RefObject<string>;
+  /** The tenant entered something, which leaving the page would lose. */
+  onTyped: () => void;
   onAnswer: (answer: SubmitAnswer) => void;
+  /** The homes may not be what the form was filled in for, so load them again. */
+  onRefused: () => void;
 }) {
   // The same for every attempt, so the backend can tell a repeat.
   const [submissionId] = useState(createSubmissionId);
@@ -237,9 +248,21 @@ export function RequestForm({
   const slowRef = useRef<HTMLDivElement>(null);
   const nextVisitKey = useRef(1);
   const visitToFocus = useRef<number | null>(null);
+  // Where the focus was and what the form held at the last Send.
+  const sendRef = useRef<{ from: Element | null; content: string }>({
+    from: null,
+    content: "",
+  });
 
   const onlyUnit = units.length === 1 ? units[0] : undefined;
-  const unitId = onlyUnit?.id ?? values.unitId;
+  const isLinked = (id: string) => units.some((unit) => unit.id === id);
+  const unitId = onlyUnit?.id ?? (isLinked(values.unitId) ? values.unitId : "");
+  // The home the form was last about, to say so when it is taken away.
+  const [homeId, setHomeId] = useState(unitId);
+  if (homeId !== unitId) {
+    setHomeId(unitId);
+    if (homeId && !isLinked(homeId)) setFailure({ ...HOME_GONE });
+  }
   const isDangerTicked = values.hazards.length > 0;
   // As text, to see changes. A date that the browser reports as badInput is not
   // in it, so half a visit time alone is no change.
@@ -277,14 +300,18 @@ export function RequestForm({
         setFailure({ heading: UNCONFIRMED, message, sent });
       } else {
         setFailure({ ...NOT_SENT, message, sent });
+        // It may be the home: a tenancy can end while the form is open.
+        onRefused();
       }
     },
   });
 
   const showSummary = useCallback(() => {
+    const { from, content } = sendRef.current;
+    if (isTypingAgain(from, contentRef.current !== content)) return;
     noticeRef.current?.scrollIntoView?.({ block: "start" });
     summaryRef.current?.focus({ preventScroll: true });
-  }, [noticeRef]);
+  }, [noticeRef, contentRef]);
   // Each attempt that fails sets a new object, also with the same words.
   useEffect(() => {
     if (failure) showSummary();
@@ -381,6 +408,7 @@ export function RequestForm({
     event.preventDefault();
     if (submit.isPending || isSavedInForm) return;
     const form = event.currentTarget;
+    sendRef.current = { from: document.activeElement, content };
 
     const missing: Errors = {
       ...(!isDangerTicked &&
@@ -440,6 +468,7 @@ export function RequestForm({
     <form
       ref={formRef}
       noValidate
+      onChange={onTyped}
       onSubmit={handleSubmit}
       className="space-y-6"
     >
@@ -499,7 +528,7 @@ export function RequestForm({
       </Group>
 
       {onlyUnit ? (
-        <p>
+        <p className="break-words">
           <span className="block text-sm font-medium">Home</span>
           {onlyUnit.label}, {onlyUnit.propertyName}, {onlyUnit.propertyAddress}
         </p>
@@ -507,7 +536,7 @@ export function RequestForm({
         <Field label="Which home is this about?" error={errors.unitId}>
           <Select
             name="unitId"
-            value={values.unitId}
+            value={unitId}
             onChange={(event) => {
               set("unitId", event.target.value);
               clearErrors("unitId");

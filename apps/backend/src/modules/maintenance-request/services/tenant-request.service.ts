@@ -3,6 +3,10 @@ import { RequestStatus, type Prisma } from "@prisma/client";
 
 import { PrismaService } from "@infrastructure/prisma";
 import { guidanceFor, type SafetyGuidance } from "../domain";
+import {
+  toClarificationView,
+  type ClarificationView,
+} from "./clarification-view";
 import { rentedBy, toUnitView, UNIT_SELECT, type UnitView } from "./unit-view";
 
 const LIST_SIZE = 50;
@@ -19,6 +23,12 @@ const TENANT_REQUEST_SELECT = {
   hazards: true,
   createdAt: true,
   updatedAt: true,
+  triageRound: true,
+  clarifications: {
+    select: { id: true, key: true, round: true, answer: true },
+    where: { answer: null },
+    orderBy: { key: "asc" },
+  },
   unit: { select: UNIT_SELECT },
   visitWindows: {
     select: { startsAt: true, endsAt: true },
@@ -30,20 +40,32 @@ type TenantRequestRow = Prisma.MaintenanceRequestGetPayload<{
   select: typeof TENANT_REQUEST_SELECT;
 }>;
 
-export type TenantRequest = Omit<TenantRequestRow, "hazards" | "unit"> & {
+export type TenantRequest = Omit<
+  TenantRequestRow,
+  "hazards" | "unit" | "triageRound" | "clarifications"
+> & {
   unit: UnitView;
   safetyGuidance: SafetyGuidance[];
+  openQuestions: ClarificationView[];
 };
 
 const toTenantRequest = ({
   hazards,
   unit,
+  triageRound,
+  clarifications,
   ...request
 }: TenantRequestRow): TenantRequest => ({
   ...request,
   unit: toUnitView(unit),
   safetyGuidance:
     request.status === RequestStatus.EMERGENCY ? guidanceFor(hazards) : [],
+  openQuestions:
+    request.status === RequestStatus.NEEDS_INFORMATION
+      ? clarifications
+          .filter(({ round }) => round === triageRound)
+          .map(toClarificationView)
+      : [],
 });
 
 /** Reads a tenant's own requests, for units they still rent. */

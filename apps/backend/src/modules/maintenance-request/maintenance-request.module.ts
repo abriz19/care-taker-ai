@@ -6,6 +6,7 @@ import { DateTimeScalar } from "./graphql/date-time.scalar";
 import { ManagedMaintenanceRequestResolver } from "./graphql/resolvers/managed-maintenance-request.resolver";
 import { TenantMaintenanceRequestResolver } from "./graphql/resolvers/tenant-maintenance-request.resolver";
 import { QUERY_HANDLERS } from "./queries";
+import { ManagedRequestService } from "./services/managed-request.service";
 import { TenantRequestService } from "./services/tenant-request.service";
 import { TriageQueue } from "./worker/triage-queue.service";
 import { TriageWorker } from "./worker/triage-worker.service";
@@ -17,6 +18,7 @@ import { TriageWorker } from "./worker/triage-worker.service";
     TenantMaintenanceRequestResolver,
     ManagedMaintenanceRequestResolver,
     TenantRequestService,
+    ManagedRequestService,
     TriageQueue,
     TriageWorker,
     ...QUERY_HANDLERS,

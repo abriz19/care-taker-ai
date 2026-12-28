@@ -9,8 +9,8 @@ import { HttpAdapterHost } from "@nestjs/core";
 
 import { AiClient, AiError, type AiFailure } from "@infrastructure/ai";
 import { parseTriageOutput, type TriageOutput } from "../domain";
-import { describeError } from "../services/submit-errors";
 import { triagePrompt } from "../services/triage-prompt";
+import { describeError } from "../services/write-errors";
 import {
   LAST_ATTEMPT,
   QUICK_ATTEMPTS,
@@ -57,10 +57,6 @@ const INVALID_OUTPUT: TriageFailure = {
   hourly: false,
   called: true,
 };
-
-/** PostgreSQL cannot store this character. */
-const isStorable = ({ suspectedCause, safetyConcerns }: TriageOutput) =>
-  [suspectedCause, ...safetyConcerns].every((text) => !text.includes("\0"));
 
 /** Assesses one request after the other. Several processes can run it at once. */
 @Injectable()
@@ -156,7 +152,7 @@ export class TriageWorker implements OnModuleInit, OnModuleDestroy {
       if (answer === STOPPED) return STOPPED;
 
       const output = parseTriageOutput(answer);
-      if (output && isStorable(output)) return output;
+      if (output) return output;
 
       return this.failed(claim, "INVALID_OUTPUT", INVALID_OUTPUT);
     } catch (error) {

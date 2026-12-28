@@ -11,11 +11,25 @@ enum ActivityType {
   TRIAGE_STARTED
 }
 
+input AnswerClarificationsInput {
+  """One for every open question, 1 to 3."""
+  answers: [ClarificationAnswerInput!]!
+  requestId: ID!
+}
+
 type Clarification {
   answer: String
   id: ID!
   kind: ClarificationKind!
   question: String!
+}
+
+input ClarificationAnswerInput {
+  """
+  1 to 500 characters for a TEXT question; YES, NO or NOT_SURE for a YES_NO question. A danger in up to 2000 characters still counts.
+  """
+  answer: String!
+  clarificationId: ID!
 }
 
 enum ClarificationKind {
@@ -72,6 +86,9 @@ type ManagedMaintenanceRequest {
 
   """Why a person has to look at it. Null when nobody has to."""
   reviewReason: ReviewReason
+
+  """Whether a manager can set category and urgency now."""
+  reviewable: Boolean!
   safetyRules: [String!]!
   status: RequestStatus!
 
@@ -84,7 +101,9 @@ type ManagedMaintenanceRequest {
 }
 
 input ManagedRequestFilter {
-  """True for requests that have a reviewReason."""
+  """
+  True for requests that have a reviewReason or wait for the tenant's answers, false for the others.
+  """
   needsReview: Boolean
   status: RequestStatus
   urgency: Urgency
@@ -109,6 +128,15 @@ type ManagedRequestSummary {
 }
 
 type Mutation {
+  """
+  Every open question once. The same answers again return the request as it is now. An answer that shows a danger raises the request in every state.
+  """
+  answerClarifications(input: AnswerClarificationsInput!): TenantMaintenanceRequest!
+
+  """
+  Only while the request is reviewable, or to raise one that is ready for dispatch to an emergency.
+  """
+  reviewMaintenanceRequest(input: ReviewMaintenanceRequestInput!): ManagedMaintenanceRequest!
   submitMaintenanceRequest(input: SubmitMaintenanceRequestInput!): TenantMaintenanceRequest!
   syncCurrentUser: User!
 }
@@ -144,6 +172,17 @@ enum RequestStatus {
   READY_FOR_DISPATCH
   SUBMITTED
   TRIAGING
+}
+
+input ReviewMaintenanceRequestInput {
+  category: MaintenanceCategory!
+  requestId: ID!
+
+  """
+  The updatedAt of the request that the manager saw. A CONFLICT when it has changed since.
+  """
+  seenUpdatedAt: DateTime!
+  urgency: Urgency!
 }
 
 enum ReviewReason {
@@ -198,6 +237,9 @@ type TenantMaintenanceRequest {
   createdAt: DateTime!
   description: String!
   id: ID!
+
+  """Empty unless the status is NEEDS_INFORMATION."""
+  openQuestions: [Clarification!]!
   permissionToEnter: Boolean!
 
   """Empty unless the status is EMERGENCY."""

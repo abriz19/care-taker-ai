@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   ForbiddenException,
-  HttpException,
-  InternalServerErrorException,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
@@ -16,7 +14,7 @@ import {
   type Prisma,
 } from "@prisma/client";
 
-import { PrismaService, toHttpException } from "@infrastructure/prisma";
+import { PrismaService } from "@infrastructure/prisma";
 import { UserAccessService } from "@shared/user";
 import {
   assertTransition,
@@ -30,15 +28,16 @@ import {
 } from "../../services/assert-visit-windows";
 import { submissionKey } from "../../services/submission-key";
 import {
-  describeError,
-  isRepeatedSubmission,
-} from "../../services/submit-errors";
-import {
   TenantRequestService,
   type TenantRequest,
 } from "../../services/tenant-request.service";
 import { triageTask } from "../../services/triage-task";
 import { rentedBy } from "../../services/unit-view";
+import {
+  describeError,
+  isRepeatedSubmission,
+  withoutTenantText,
+} from "../../services/write-errors";
 import {
   SubmitMaintenanceRequestCommand,
   type SubmitMaintenanceRequestPayload,
@@ -93,7 +92,7 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
         rules: hits.map(({ rule }) => rule),
         ...describeError(error),
       });
-      throw this.withoutTenantText(error);
+      throw withoutTenantText(error);
     }
   }
 
@@ -216,14 +215,5 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
         },
       },
     });
-  }
-
-  /** Database errors can quote the row, and the exception filter logs messages of unknown errors. */
-  private withoutTenantText(error: unknown): HttpException {
-    const known = toHttpException(error);
-
-    return known instanceof HttpException
-      ? known
-      : new InternalServerErrorException("An unexpected error occurred.");
   }
 }

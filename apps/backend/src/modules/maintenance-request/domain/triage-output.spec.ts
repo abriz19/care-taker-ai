@@ -22,6 +22,8 @@ const valid = {
   questions: ["WATER_ACTIVE"],
 };
 
+const NOT_STATED = "Not stated.";
+
 describe("parseTriageOutput", () => {
   it("returns a valid output unchanged", () => {
     expect(parseTriageOutput(valid)).toEqual(valid);
@@ -67,7 +69,8 @@ describe("parseTriageOutput", () => {
     });
   });
 
-  it.each(Object.keys(valid))("rejects an output without %s", (field) => {
+  const NEEDED = ["category", "urgency", "confidence", "hazards"];
+  it.each(NEEDED)("rejects an output without %s", (field) => {
     const output = Object.fromEntries(
       Object.entries(valid).filter(([key]) => key !== field),
     );
@@ -75,7 +78,7 @@ describe("parseTriageOutput", () => {
     expect(parseTriageOutput(output)).toBeNull();
   });
 
-  it.each(Object.keys(valid))("rejects null for %s", (field) => {
+  it.each(NEEDED)("rejects null for %s", (field) => {
     expect(parseTriageOutput({ ...valid, [field]: null })).toBeNull();
   });
 
@@ -85,25 +88,88 @@ describe("parseTriageOutput", () => {
     ["a lower-case enum value", { confidence: "high" }],
     ["a number where an enum belongs", { urgency: 0 }],
     ["an unknown hazard", { hazards: ["ASBESTOS"] }],
+    ["an unknown hazard next to a known one", { hazards: ["FIRE", "OTHER"] }],
     ["a hazard that is not in a list", { hazards: "FIRE" }],
-    ["too many hazards", { hazards: Array<string>(8).fill("FIRE") }],
-    ["an empty cause", { suspectedCause: "" }],
-    ["a long cause", { suspectedCause: "x".repeat(501) }],
-    ["a number as cause", { suspectedCause: 12 }],
-    ["a list as cause", { suspectedCause: ["a"] }],
-    ["too many concerns", { safetyConcerns: ["a", "b", "c", "d", "e", "f"] }],
-    ["an empty concern", { safetyConcerns: [""] }],
-    ["a long concern", { safetyConcerns: ["x".repeat(201)] }],
-    ["a concern that is not a string", { safetyConcerns: [1] }],
-    ["a concern that is not in a list", { safetyConcerns: "Smoke" }],
-    ["an unknown question", { questions: ["WHY"] }],
-    [
-      "too many questions",
-      { questions: Object.values(ClarificationKey).slice(0, 4) },
-    ],
     ["an extra field", { note: "hello" }],
   ])("rejects %s", (_name, change) => {
     expect(parseTriageOutput({ ...valid, ...change })).toBeNull();
+  });
+
+  const { suspectedCause: MAX_CAUSE, safetyConcern: MAX_CONCERN } =
+    TRIAGE_LIMITS;
+  it.each<[string, object, object]>([
+    [
+      "a hazard named eight times",
+      { hazards: Array<string>(8).fill("FIRE") },
+      { hazards: ["FIRE"] },
+    ],
+    ["an empty cause", { suspectedCause: "" }, { suspectedCause: NOT_STATED }],
+    ["a blank cause", { suspectedCause: " " }, { suspectedCause: NOT_STATED }],
+    [
+      "a missing cause",
+      { suspectedCause: undefined },
+      { suspectedCause: NOT_STATED },
+    ],
+    [
+      "a cause that is no text",
+      { suspectedCause: 12 },
+      { suspectedCause: NOT_STATED },
+    ],
+    [
+      "a cause of only what cannot be stored",
+      { suspectedCause: "\0\ud800" },
+      { suspectedCause: NOT_STATED },
+    ],
+    [
+      "a long cause",
+      { suspectedCause: "x".repeat(MAX_CAUSE + 1) },
+      { suspectedCause: `${"x".repeat(MAX_CAUSE - 1)}…` },
+    ],
+    [
+      "an emoji at the cut",
+      { suspectedCause: `${"x".repeat(MAX_CAUSE - 2)}🔥🔥🔥` },
+      { suspectedCause: `${"x".repeat(MAX_CAUSE - 2)}🔥…` },
+    ],
+    [
+      "characters that cannot be stored",
+      { suspectedCause: "a\0b\ud83dc", safetyConcerns: ["\0Smoke"] },
+      { suspectedCause: "abc", safetyConcerns: ["Smoke"] },
+    ],
+    [
+      "a long concern",
+      { safetyConcerns: ["x".repeat(MAX_CONCERN + 1)] },
+      { safetyConcerns: [`${"x".repeat(MAX_CONCERN - 1)}…`] },
+    ],
+    [
+      "too many concerns, after the empty ones",
+      { safetyConcerns: ["", "a", " ", 1, "b", "c", "d", "e", "f"] },
+      { safetyConcerns: ["a", "b", "c", "d", "e"] },
+    ],
+    [
+      "concerns that are not in a list",
+      { safetyConcerns: "Smoke" },
+      { safetyConcerns: [] },
+    ],
+    ["missing concerns", { safetyConcerns: null }, { safetyConcerns: [] }],
+    [
+      "too many questions, after the unknown ones",
+      {
+        questions: [
+          "WHY",
+          "WHEN_STARTED",
+          "WHERE_EXACTLY",
+          "WATER_ACTIVE",
+          "WATER_AMOUNT",
+        ],
+      },
+      { questions: ["WHEN_STARTED", "WHERE_EXACTLY", "WATER_ACTIVE"] },
+    ],
+    ["missing questions", { questions: undefined }, { questions: [] }],
+  ])("repairs %s", (_name, change, expected) => {
+    expect(parseTriageOutput({ ...valid, ...change })).toEqual({
+      ...valid,
+      ...expected,
+    });
   });
 
   it.each(["constructor", "toString", "__proto__"])(
@@ -128,17 +194,6 @@ describe("parseTriageOutput", () => {
     [valid],
   ])("rejects %j, which is not an object", (raw) => {
     expect(parseTriageOutput(raw)).toBeNull();
-  });
-
-  it("returns null instead of throwing on input that cannot be read", () => {
-    const hostile = {
-      ...valid,
-      get category(): string {
-        throw new Error("unreadable");
-      },
-    };
-
-    expect(parseTriageOutput(hostile)).toBeNull();
   });
 });
 

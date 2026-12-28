@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
+
+import type { ManagedMaintenanceRequestsQuery } from "@abriz/types";
 
 import { Checkbox } from "~/components/ui/Checkbox";
 import { Field } from "~/components/ui/Field";
@@ -17,6 +20,12 @@ import {
 } from "./labels";
 import { LoadFailed } from "./LoadFailed";
 import { useManagedRequests } from "./use-managed-requests";
+
+type Item =
+  ManagedMaintenanceRequestsQuery["managedMaintenanceRequests"]["items"][number];
+
+const isEmergencyItem = ({ status, urgency }: Item) =>
+  status === "EMERGENCY" || urgency === "EMERGENCY";
 
 const PAGE_SIZE = 25;
 
@@ -59,6 +68,22 @@ export function ManagedRequestList() {
     ? Math.max(1, Math.ceil(page.totalCount / PAGE_SIZE))
     : 1;
 
+  // The emergencies that were there when this view was first shown.
+  const view = listUrl(filters);
+  const [known, setKnown] = useState<{ view: string; ids: string[] }>();
+  if (page && known?.view !== view) {
+    setKnown({
+      view,
+      ids: page.items.filter(isEmergencyItem).map((i) => i.id),
+    });
+  }
+  const newEmergencies =
+    page && known?.view === view
+      ? page.items.filter(
+          (item) => isEmergencyItem(item) && !known.ids.includes(item.id),
+        )
+      : [];
+
   // A new filter starts at the first page.
   const filterBy = (name: keyof Filters, value: string) => {
     const params = new URLSearchParams(filterQuery(filters));
@@ -69,6 +94,26 @@ export function ManagedRequestList() {
 
   return (
     <>
+      {/* Always there, so that an emergency that comes in is announced. */}
+      <div aria-live="assertive">
+        {newEmergencies.length > 0 && (
+          <div className="space-y-1 rounded-lg border-2 border-red-700 bg-red-50 p-4 text-red-900">
+            <p className="font-semibold">Emergency, new in this list</p>
+            <ul>
+              {newEmergencies.map(({ id, description }) => (
+                <li key={id}>
+                  <Link
+                    href={`/manage/${id}${filterQuery(filters)}`}
+                    className="line-clamp-2 break-words underline"
+                  >
+                    {description}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
       <h1 className="text-2xl font-semibold">Maintenance requests</h1>
       <div className="flex flex-wrap gap-3">
         <Filter
@@ -84,7 +129,7 @@ export function ManagedRequestList() {
           onChange={(value) => filterBy("urgency", value)}
         />
         <div className="w-full">
-          <Field label="Needs review">
+          <Field label="Needs review, or waiting for the tenant's answers">
             <Checkbox
               checked={filters.needsReview}
               onChange={(event) =>
@@ -112,9 +157,7 @@ export function ManagedRequestList() {
           )}
           <ul aria-label="Requests" className="space-y-3">
             {page.items.map((request) => {
-              const isEmergency =
-                request.status === "EMERGENCY" ||
-                request.urgency === "EMERGENCY";
+              const isEmergency = isEmergencyItem(request);
 
               return (
                 <li key={request.id}>
@@ -147,7 +190,7 @@ export function ManagedRequestList() {
                     <span className="line-clamp-2 break-words">
                       {request.description}
                     </span>
-                    <span className="block text-sm text-slate-600">
+                    <span className="block break-words text-sm text-slate-600">
                       {request.unit.label}, {request.unit.propertyName}
                       {request.category &&
                         ` · ${labelOf(CATEGORY_LABELS, request.category)}`}{" "}

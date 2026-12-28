@@ -2,20 +2,16 @@ import { NotFoundException } from "@nestjs/common";
 import { QueryHandler, type IQueryHandler } from "@nestjs/cqrs";
 import { UserRole } from "@prisma/client";
 
-import { PrismaService } from "@infrastructure/prisma";
 import { UserAccessService } from "@shared/user";
-import {
-  MANAGED_REQUEST_SELECT,
-  toManagedRequest,
-  type ManagedRequest,
-} from "../../services/managed-request";
+import type { ManagedRequest } from "../../services/managed-request";
+import { ManagedRequestService } from "../../services/managed-request.service";
 import { FindManagedRequestQuery } from "../impl/find-managed-request.query";
 
 @QueryHandler(FindManagedRequestQuery)
 export class FindManagedRequestHandler implements IQueryHandler<FindManagedRequestQuery> {
   constructor(
-    private readonly prismaService: PrismaService,
     private readonly userAccess: UserAccessService,
+    private readonly managedRequests: ManagedRequestService,
   ) {}
 
   async execute({
@@ -26,12 +22,9 @@ export class FindManagedRequestHandler implements IQueryHandler<FindManagedReque
       user,
       UserRole.PROPERTY_MANAGER,
     );
-    const request = await this.prismaService.maintenanceRequest.findFirst({
-      where: { id, unit: { property: { managerId } } },
-      select: MANAGED_REQUEST_SELECT,
-    });
+    const request = await this.managedRequests.find(managerId, id);
     if (!request) throw new NotFoundException("Request not found.");
 
-    return toManagedRequest(request);
+    return request;
   }
 }

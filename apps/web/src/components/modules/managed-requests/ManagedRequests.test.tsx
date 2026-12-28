@@ -1,6 +1,16 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@abriz/shared";
@@ -42,6 +52,7 @@ const request: ManagedRequestFieldsFragment = {
     propertyAddress: "1 Test Street",
   },
   visitWindows: [],
+  reviewable: false,
   clarifications: [],
   activities: [
     {
@@ -105,8 +116,9 @@ const suggestion = () =>
   screen.queryByRole("region", { name: "AI suggestion" });
 const needsReview = () =>
   screen.queryByRole("region", { name: "Needs review" });
+const REVIEW_FILTER = "Needs review, or waiting for the tenant's answers";
 const RUNNING =
-  "The AI assessment is still running. Reload the page to see it.";
+  "The AI assessment is still running. It appears here by itself when it is finished.";
 
 describe("the manager's requests", () => {
   beforeEach(() => {
@@ -310,10 +322,7 @@ describe("the manager's requests", () => {
       "EMERGENCY",
       "Nobody asks the tenant these. Ask them yourself when you call.",
     ],
-    [
-      "NEEDS_INFORMATION",
-      "Chosen, but not asked yet: the tenant has not seen them.",
-    ],
+    ["NEEDS_INFORMATION", "The tenant has not been asked these."],
     ["TRIAGING", "The tenant has not been asked these."],
     ["READY_FOR_DISPATCH", "The tenant has not been asked these."],
   ] as const)(
@@ -419,6 +428,23 @@ describe("the manager's requests", () => {
     expect(suggestion()?.textContent).toContain("ConfidenceLow");
   });
 
+  it("does not promise an assessment once a manager has decided", async () => {
+    await showRequest({
+      status: "EMERGENCY",
+      triage: null,
+      activities: [
+        {
+          id: "activity-2",
+          type: "MANAGER_REVIEWED",
+          byUser: true,
+          createdAt: "2030-01-01T10:00:00.000Z",
+        },
+      ],
+    });
+
+    expect(screen.queryByText(RUNNING)).toBeNull();
+  });
+
   it.each(["SUBMITTED", "TRIAGING", "EMERGENCY"] as const)(
     "says that the assessment is still running while %s",
     async (status) => {
@@ -491,9 +517,9 @@ describe("the manager's requests", () => {
       filter: { status: null, urgency: null, needsReview: true },
       page: 2,
     });
-    expect(
-      screen.getByLabelText<HTMLInputElement>("Needs review").checked,
-    ).toBe(true);
+    expect(screen.getByLabelText<HTMLInputElement>(REVIEW_FILTER).checked).toBe(
+      true,
+    );
   });
 
   it.each([
@@ -503,7 +529,7 @@ describe("the manager's requests", () => {
     fake.search = search;
     fake.request.mockResolvedValue(page(1));
     renderWithClient(<ManagedRequestList />);
-    fireEvent.click(screen.getByLabelText("Needs review"));
+    fireEvent.click(screen.getByLabelText(REVIEW_FILTER));
 
     expect(fake.replace).toHaveBeenCalledWith(href);
   });
@@ -595,5 +621,119 @@ describe("the manager's requests", () => {
     render(list());
 
     await vi.waitFor(() => expect(fake.request).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe("an emergency that comes in while the page is open", () => {
+  const BECAME = "This request became an emergency while you had it open.";
+  const NEW = "Emergency, new in this list";
+  const calm = { ...assessed, status: "TRIAGING" as const, urgency: null };
+  const interval = () => act(() => vi.advanceTimersByTimeAsync(30_000));
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    fake.search = "";
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    focusManager.setFocused(undefined);
+  });
+
+  /** The announcement's region, and how often its content changed since. */
+  const watch = () => {
+    const region = document.querySelector('[aria-live="assertive"]');
+    if (!region) throw new Error("No live region.");
+    const changes: MutationRecord[] = [];
+    new MutationObserver((records) => changes.push(...records)).observe(
+      region,
+      { childList: true, characterData: true, subtree: true },
+    );
+
+    return { region, changes };
+  };
+
+  const openRequest = async (first: ManagedRequestFieldsFragment) => {
+    fake.request.mockResolvedValue({ managedMaintenanceRequest: first });
+    renderWithClient(<ManagedRequestDetail id="request-1" />);
+    await screen.findByText("Smoke in the kitchen.");
+  };
+  const next = (change: ManagedRequestFieldsFragment) =>
+    fake.request.mockResolvedValue({ managedMaintenanceRequest: change });
+
+  it("is announced once on the request's page", async () => {
+    await openRequest(calm);
+    const { region, changes } = watch();
+    expect(region.textContent).toBe("");
+    next({ ...request, activities: [] });
+    await interval();
+
+    expect(region.textContent).toBe(BECAME);
+    const count = changes.length;
+    await interval();
+    expect(changes).toHaveLength(count);
+    expect(fake.request).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    ["was one when it was opened", request],
+    [
+      "was raised by the manager",
+      {
+        ...request,
+        activities: [
+          {
+            id: "a-2",
+            type: "MANAGER_REVIEWED" as const,
+            byUser: true,
+            toStatus: "EMERGENCY" as const,
+            createdAt: "2030-01-01T10:00:00.000Z",
+          },
+        ],
+      },
+    ],
+  ])("is not announced when the request %s", async (_case, after) => {
+    await openRequest(_case.startsWith("was one") ? request : calm);
+    next(after);
+    await interval();
+
+    expect(screen.queryByText(BECAME)).toBeNull();
+  });
+
+  it("is announced once in the list", async () => {
+    const here = { ...request, id: "request-0", description: "Old one." };
+    fake.request.mockResolvedValue(page(2, [here, calm]));
+    renderWithClient(<ManagedRequestList />);
+    await screen.findByText("2 requests");
+    const { region, changes } = watch();
+    expect(region.textContent).toBe("");
+    fake.request.mockResolvedValue(page(2, [here, request]));
+    await interval();
+
+    expect(region.textContent).toBe(`${NEW}Smoke in the kitchen.`);
+    const count = changes.length;
+    await interval();
+    expect(changes).toHaveLength(count);
+  });
+
+  it.each([
+    ["list", () => <ManagedRequestList />, page(1)],
+    [
+      "request",
+      () => <ManagedRequestDetail id="request-1" />,
+      { managedMaintenanceRequest: request },
+    ],
+  ])("is checked for in the %s only while visible", async (_n, view, data) => {
+    fake.request.mockResolvedValue(data);
+    renderWithClient(view());
+    await screen.findByText("Smoke in the kitchen.");
+    await interval();
+    expect(fake.request).toHaveBeenCalledTimes(2);
+
+    focusManager.setFocused(false);
+    await interval();
+    await interval();
+    expect(fake.request).toHaveBeenCalledTimes(2);
   });
 });

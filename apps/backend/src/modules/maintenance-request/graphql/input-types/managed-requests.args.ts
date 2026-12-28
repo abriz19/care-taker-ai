@@ -25,7 +25,8 @@ export class ManagedRequestFilter {
 
   @Field(() => Boolean, {
     nullable: true,
-    description: "True for requests that have a reviewReason.",
+    description:
+      "True for requests that have a reviewReason or wait for the tenant's answers, false for the others.",
   })
   @IsOptional()
   @IsBoolean()

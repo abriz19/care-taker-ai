@@ -1,15 +1,19 @@
 import { randomUUID } from "node:crypto";
 import type { INestApplication, LoggerService, Type } from "@nestjs/common";
+import type { HttpAdapterHost } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import { UserRole } from "@prisma/client";
 import { generateKeyPair, SignJWT, type KeyLike } from "jose";
+import { NEVER } from "rxjs";
 import request from "supertest";
 import type { App } from "supertest/types";
 
-import { AiClient } from "@infrastructure/ai";
+import { AiClient, AiError, type JsonRequest } from "@infrastructure/ai";
 import { FIREBASE_JWKS } from "@infrastructure/auth";
 import { PrismaService } from "@infrastructure/prisma";
 import { AppModule, configureApp } from "../src/app";
+import { TriageQueue } from "../src/modules/maintenance-request/worker/triage-queue.service";
+import { TriageWorker } from "../src/modules/maintenance-request/worker/triage-worker.service";
 
 const PROJECT_ID = "integration-test";
 export const HOUR = 60 * 60 * 1000;
@@ -83,6 +87,37 @@ export const inputFor = (unitId: string, change: object = {}) => ({
   contactEmail: "alexandra@example.test",
   ...change,
 });
+
+/** What Gemini would send. */
+export const aiAnswer = (change: object = {}) => ({
+  category: "PLUMBING",
+  urgency: "URGENT",
+  confidence: "HIGH",
+  hazards: [],
+  suspectedCause: "zz-cause written by the AI",
+  safetyConcerns: ["zz-concern"],
+  questions: [],
+  ...change,
+});
+
+/** Stands in for Gemini. It replies by a marker in the description, so rows of other runs change nothing. */
+export function createFakeAi() {
+  const replies = new Map<string, () => Promise<unknown>>();
+  const sent: JsonRequest[] = [];
+  const client = {
+    model: "test-model",
+    generateJson: (request: JsonRequest): Promise<unknown> => {
+      sent.push(request);
+      const reply = [...replies].find(([marker]) =>
+        request.text.includes(marker),
+      );
+
+      return reply ? reply[1]() : Promise.reject(new AiError("NOT_CONFIGURED"));
+    },
+  } as unknown as AiClient;
+
+  return { replies, sent, client };
+}
 
 /**
  * The real application against the test database, with helpers that only ever
@@ -246,5 +281,79 @@ export function createHarness(
     graphqlWith,
     read,
     submit,
+  };
+}
+
+/** Requests whose AI answers a test decides, and a worker that runs when the test says so. */
+export function createTriage() {
+  const { replies, sent, client } = createFakeAi();
+  const logged: unknown[] = [];
+  const log = (message: unknown) => void logged.push(message);
+  const harness = createHarness({ log, error: log, warn: log }, client);
+  const { prisma } = harness;
+
+  const worker = () =>
+    new TriageWorker(new TriageQueue(prisma()), client, {
+      listen$: NEVER,
+    } as unknown as HttpAdapterHost);
+
+  return {
+    ...harness,
+    sent,
+    logged,
+    worker,
+    work: async () => {
+      const own = worker();
+      while (await own.runNext());
+    },
+    /** One reply per call of the AI; the last one stays. */
+    submitWith: async (
+      home: { tenant: string; unit: string },
+      [...next]: (() => Promise<unknown>)[],
+      description = "The kitchen tap drips.",
+    ) => {
+      const marker = randomUUID();
+      replies.set(marker, () => {
+        const reply = next.length > 1 ? next.shift() : next[0];
+
+        return reply ? reply() : Promise.reject(new Error("No reply"));
+      });
+      const { id } = await harness.submit(home.tenant, home.unit, {
+        description: `${description} ${marker}`,
+      });
+
+      return id;
+    },
+    stored: (id: string) =>
+      prisma().maintenanceRequest.findUniqueOrThrow({
+        where: { id },
+        include: {
+          tasks: { orderBy: { createdAt: "asc" } },
+          triageResults: { orderBy: { round: "asc" } },
+          clarifications: { orderBy: [{ round: "asc" }, { key: "asc" }] },
+          activities: { orderBy: { createdAt: "asc" } },
+        },
+      }),
+    userIdOf: async (firebaseUid: string) =>
+      (await prisma().user.findUniqueOrThrow({ where: { firebaseUid } })).id,
+    /** By the database clock, like the queue. */
+    makeDue: (id: string) => prisma().$executeRaw`
+      UPDATE scheduled_tasks
+      SET run_at = now() - interval '1 second', locked_until = NULL
+      WHERE request_id = ${id}::uuid`,
+    /** Starts the calls in this order while the row is locked, so that all of them wait for it. */
+    atOnce: async <T>(id: string, calls: (() => Promise<T>)[]) => {
+      const running: Promise<T>[] = [];
+      await prisma().$transaction(async (tx) => {
+        await tx.$queryRaw`
+          SELECT id FROM maintenance_requests WHERE id = ${id}::uuid FOR UPDATE`;
+        for (const call of calls) {
+          running.push(call());
+          await new Promise((resolve) => setTimeout(resolve, 150));
+        }
+      });
+
+      return Promise.all(running);
+    },
   };
 }

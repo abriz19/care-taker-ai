@@ -8,9 +8,33 @@ import { useMyRequests } from "./use-tenant-requests";
 
 export function MyRequests() {
   const { data, error, refetch } = useMyRequests();
+  const emergencies =
+    data?.myMaintenanceRequests.filter(
+      ({ status }) => status === "EMERGENCY",
+    ) ?? [];
 
   return (
     <>
+      {/* Always there, so that an emergency that comes in is announced. */}
+      <div role="alert">
+        {emergencies.length > 0 && (
+          <div className="space-y-2 rounded-lg border-2 border-red-700 bg-red-50 p-4 text-red-900">
+            <p className="font-semibold">Emergency: do not wait for a reply</p>
+            <ul className="space-y-2">
+              {emergencies.map(({ id, description }) => (
+                <li key={id}>
+                  <Link
+                    href={`/requests/${id}`}
+                    className="line-clamp-2 break-words underline"
+                  >
+                    Read the safety advice for: {description}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
       <h1 className="text-2xl font-semibold">Your requests</h1>
       <p>
         <Link
@@ -45,7 +69,12 @@ export function MyRequests() {
                 <span className="line-clamp-2 break-words">
                   {request.description}
                 </span>
-                <span className="block text-sm text-slate-600">
+                {request.status === "NEEDS_INFORMATION" && (
+                  <span className="block font-medium underline">
+                    Answer the questions
+                  </span>
+                )}
+                <span className="block break-words text-sm text-slate-600">
                   {request.unit.label}, {request.unit.propertyName} · Sent{" "}
                   {formatDateTime(request.createdAt)}
                 </span>

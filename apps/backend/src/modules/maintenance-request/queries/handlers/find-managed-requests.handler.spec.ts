@@ -39,16 +39,23 @@ describe("FindManagedRequestsHandler", () => {
     expect(count).toHaveBeenCalledWith({ where });
   });
 
+  const NEEDS_REVIEW = {
+    OR: [{ reviewReason: { not: null } }, { status: "NEEDS_INFORMATION" }],
+  };
   it.each([
-    [true, { not: null }],
-    [false, null],
+    [true, NEEDS_REVIEW],
+    [false, { NOT: NEEDS_REVIEW }],
   ])(
-    "filters needsReview %s by the review reason",
-    async (needsReview, reviewReason) => {
-      await execute({ filter: { needsReview }, page: 1 });
+    "filters needsReview %s by reason and open questions, next to a status",
+    async (needsReview, expected) => {
+      await execute({ filter: { needsReview, status: "EMERGENCY" }, page: 1 });
 
       expect(count).toHaveBeenLastCalledWith({
-        where: { unit: { property: { managerId: "manager-1" } }, reviewReason },
+        where: {
+          unit: { property: { managerId: "manager-1" } },
+          status: "EMERGENCY",
+          ...expected,
+        },
       });
     },
   );

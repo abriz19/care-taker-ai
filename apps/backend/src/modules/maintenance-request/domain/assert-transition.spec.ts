@@ -15,6 +15,7 @@ const allowed: Change[] = [
   ["NEEDS_INFORMATION", "EMERGENCY"],
   ["NEEDS_INFORMATION", "READY_FOR_DISPATCH"],
   ["EMERGENCY", "READY_FOR_DISPATCH"],
+  ["READY_FOR_DISPATCH", "EMERGENCY"],
 ];
 
 const refused = Object.values(RequestStatus)

@@ -3,12 +3,16 @@ import { CommandBus, QueryBus } from "@nestjs/cqrs";
 import { Args, ID, Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser, type AuthUser } from "@infrastructure/auth";
-import { SubmitMaintenanceRequestCommand } from "../../commands";
+import {
+  AnswerClarificationsCommand,
+  SubmitMaintenanceRequestCommand,
+} from "../../commands";
 import {
   FindMyRequestQuery,
   FindMyRequestsQuery,
   FindMyUnitsQuery,
 } from "../../queries";
+import { AnswerClarificationsInput } from "../input-types/answer-clarifications.input";
 import { SubmitMaintenanceRequestInput } from "../input-types/submit-maintenance-request.input";
 import { TenantMaintenanceRequestModel } from "../object-types/tenant-maintenance-request.model";
 import { UnitModel } from "../object-types/unit.model";
@@ -49,6 +53,19 @@ export class TenantMaintenanceRequestResolver {
   ): Promise<TenantMaintenanceRequestModel> {
     return this.commandBus.execute(
       new SubmitMaintenanceRequestCommand(user, input),
+    );
+  }
+
+  @Mutation(() => TenantMaintenanceRequestModel, {
+    description:
+      "Every open question once. The same answers again return the request as it is now. An answer that shows a danger raises the request in every state.",
+  })
+  answerClarifications(
+    @CurrentUser() user: AuthUser,
+    @Args("input") input: AnswerClarificationsInput,
+  ): Promise<TenantMaintenanceRequestModel> {
+    return this.commandBus.execute(
+      new AnswerClarificationsCommand(user, input),
     );
   }
 }

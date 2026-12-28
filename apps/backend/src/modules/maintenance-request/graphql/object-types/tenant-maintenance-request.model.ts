@@ -1,6 +1,7 @@
 import { Field, ID, ObjectType } from "@nestjs/graphql";
 
 import { RequestStatus } from "../enums";
+import { ClarificationModel } from "./clarification.model";
 import { UnitModel } from "./unit.model";
 import { VisitWindowModel } from "./visit-window.model";
 
@@ -50,6 +51,11 @@ export class TenantMaintenanceRequestModel {
     description: "Empty unless the status is EMERGENCY.",
   })
   safetyGuidance: SafetyGuidanceModel[];
+
+  @Field(() => [ClarificationModel], {
+    description: "Empty unless the status is NEEDS_INFORMATION.",
+  })
+  openQuestions: ClarificationModel[];
 
   @Field(() => Date)
   createdAt: Date;

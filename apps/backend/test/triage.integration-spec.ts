@@ -5,11 +5,13 @@ import type { HttpAdapterHost } from "@nestjs/core";
 import type { Prisma, RequestStatus } from "@prisma/client";
 import { NEVER } from "rxjs";
 
-import { AiError, type AiClient, type JsonRequest } from "@infrastructure/ai";
+import { AiError } from "@infrastructure/ai";
 import { TriageQueue } from "../src/modules/maintenance-request/worker/triage-queue.service";
 import { TriageWorker } from "../src/modules/maintenance-request/worker/triage-worker.service";
 import {
+  aiAnswer,
   codeOf,
+  createFakeAi,
   createHarness,
   inputFor,
   MY_REQUEST,
@@ -33,35 +35,13 @@ const LIST = `query ($filter: ManagedRequestFilter, $page: Int! = 1) {
 }`;
 
 const AI_TEXT = "zz-cause written by the AI";
-const answer = (change: object = {}) => ({
-  category: "PLUMBING",
-  urgency: "URGENT",
-  confidence: "HIGH",
-  hazards: [],
-  suspectedCause: AI_TEXT,
-  safetyConcerns: ["zz-concern"],
-  questions: [],
-  ...change,
-});
+const answer = aiAnswer;
 
 type Reply = () => Promise<unknown>;
 
 /** The worker against PostgreSQL, with a fake Gemini. */
 describe("triage", () => {
-  // Replies by a marker in the description, so rows of other runs change nothing.
-  const replies = new Map<string, Reply>();
-  const sent: JsonRequest[] = [];
-  const ai = {
-    model: "test-model",
-    generateJson: (request: JsonRequest): Promise<unknown> => {
-      sent.push(request);
-      const reply = [...replies].find(([marker]) =>
-        request.text.includes(marker),
-      );
-
-      return reply ? reply[1]() : Promise.reject(new AiError("NOT_CONFIGURED"));
-    },
-  } as unknown as AiClient;
+  const { replies, sent, client: ai } = createFakeAi();
   const harness = createHarness(false, ai);
   const { household, read, graphql } = harness;
 
@@ -420,20 +400,49 @@ describe("triage", () => {
     expect(JSON.stringify(after)).not.toContain("zz-");
   });
 
-  it.each(["triage { category }", "reviewReason", "clarifications { id }"])(
-    "has no field %s for tenants",
-    async (field) => {
-      const { id } = await submit(replyWith());
+  it("raises an emergency whatever its texts and questions look like", async () => {
+    const { id, calls } = await submit(
+      replyWith({
+        hazards: ["GAS_LEAK"],
+        suspectedCause: "",
+        safetyConcerns: ["x".repeat(201), "a\0b", "c", "d", "e", "f"],
+        questions: ["NO_SUCH_QUESTION"],
+      }),
+    );
 
-      const body = await graphql(
-        home.tenant,
-        `query ($id: ID!) { myMaintenanceRequest(id: $id) { ${field} } }`,
-        { id },
-      );
+    await work();
 
-      expect(codeOf(body)).toBe("GRAPHQL_VALIDATION_FAILED");
-    },
-  );
+    expect(calls()).toBe(1);
+    await expect(stored(id)).resolves.toMatchObject({
+      status: "EMERGENCY",
+      hazards: ["GAS_LEAK"],
+      reviewReason: null,
+      triageResults: [
+        {
+          suspectedCause: "Not stated.",
+          safetyConcerns: [`${"x".repeat(199)}…`, "ab", "c", "d", "e"],
+          questions: [],
+        },
+      ],
+    });
+  });
+
+  it.each([
+    "triage { category }",
+    "reviewReason",
+    "reviewable",
+    "clarifications { id }",
+  ])("has no field %s for tenants", async (field) => {
+    const { id } = await submit(replyWith());
+
+    const body = await graphql(
+      home.tenant,
+      `query ($id: ID!) { myMaintenanceRequest(id: $id) { ${field} } }`,
+      { id },
+    );
+
+    expect(codeOf(body)).toBe("GRAPHQL_VALIDATION_FAILED");
+  });
 
   it("sends no contact details, address or access instructions", async () => {
     await submit(replyWith());
@@ -456,7 +465,7 @@ describe("triage", () => {
     }
   });
 
-  it("gives every change a later updatedAt, even when the last one lies ahead", async () => {
+  it("gives every change and its entry a later time, even when the last one lies ahead", async () => {
     const { id } = await submit(replyWith());
     const ahead = new Date(Date.now() + 60_000);
     await change(id, { updatedAt: ahead });
@@ -464,7 +473,19 @@ describe("triage", () => {
     await work();
 
     // One change by the claim and one by the result.
-    expect((await stored(id)).updatedAt.getTime()).toBe(ahead.getTime() + 2);
+    const { updatedAt, activities } = await stored(id);
+    expect(updatedAt.getTime()).toBe(ahead.getTime() + 2);
+    expect(
+      activities
+        .slice(1)
+        .map(({ type, createdAt }) => [
+          type,
+          createdAt.getTime() - ahead.getTime(),
+        ]),
+    ).toEqual([
+      ["TRIAGE_STARTED", 1],
+      ["TRIAGE_COMPLETED", 2],
+    ]);
   });
 
   describe("failures", () => {

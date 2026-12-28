@@ -5,10 +5,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
+import type { TenantRequestFieldsFragment } from "@abriz/types";
+
 import { EmergencyNotice } from "./EmergencyNotice";
 import { EmergencyResult } from "./EmergencyResult";
+import { showOnScreen, useTakesLateEmergencies } from "./late-emergency";
 import { LoadFailed } from "./LoadFailed";
 import { RequestForm } from "./RequestForm";
+import { SafetyGuidanceList } from "./SafetyGuidanceList";
 import { SavedNotice } from "./SavedNotice";
 import { useMyUnits, type SubmitAnswer } from "./use-tenant-requests";
 
@@ -17,9 +21,13 @@ export function NewRequest() {
   const router = useRouter();
   const queryClient = useQueryClient();
   // Here and not in the form, which goes away when the units change.
-  const [emergency, setEmergency] = useState<
-    (SubmitAnswer & { hasChanged: boolean }) | null
-  >(null);
+  // Every send of this form that was answered with an emergency, newest first.
+  const [emergencies, setEmergencies] = useState<{
+    answers: SubmitAnswer[];
+    hasChanged: boolean;
+  }>({ answers: [], hasChanged: false });
+  // Of reports sent from a page that the tenant has left since.
+  const [earlier, setEarlier] = useState<TenantRequestFieldsFragment[]>([]);
   const [saved, setSaved] = useState<SubmitAnswer>();
   const [openingId, setOpeningId] = useState<string>();
   const noticeRef = useRef<HTMLElement>(null);
@@ -30,6 +38,19 @@ export function NewRequest() {
   const isShown = useRef(false);
   const hasGuidance = useRef(false);
   const isOpening = useRef(false);
+  const hasTyped = useRef(false);
+  const hasEarlier = useRef(false);
+  useTakesLateEmergencies((request) => {
+    const isAtRisk =
+      !isOpening.current &&
+      (hasTyped.current || hasGuidance.current || hasEarlier.current);
+    if (isAtRisk) {
+      hasEarlier.current = true;
+      setEarlier((current) => [request, ...current]);
+    }
+
+    return isAtRisk;
+  });
   useEffect(() => {
     isShown.current = true;
 
@@ -46,7 +67,8 @@ export function NewRequest() {
 
   const handleAnswer = (answer: SubmitAnswer) => {
     const { request, content, isLate } = answer;
-    const hasChanged = contentRef.current !== content;
+    const inForm = contentRef.current;
+    const hasChanged = inForm !== content;
     const isEmergency =
       request.status === "EMERGENCY" || request.safetyGuidance.length > 0;
     void queryClient.invalidateQueries({ queryKey: ["my-requests"] });
@@ -54,14 +76,24 @@ export function NewRequest() {
     if (isEmergency) {
       hasGuidance.current = true;
       // Who left the page, or is being taken to another request, is taken to
-      // the guidance.
+      // the guidance, unless the screen they are on can show it.
       if (isShown.current && !isOpening.current) {
-        setEmergency({ ...answer, hasChanged });
-      } else router.push(`/requests/${request.id}`);
+        setEmergencies((current) => {
+          const answers = [answer, ...current.answers];
+
+          return {
+            answers,
+            hasChanged: !answers.some((sent) => sent.content === inForm),
+          };
+        });
+      } else if (isShown.current || !showOnScreen(request)) {
+        router.push(`/requests/${request.id}`);
+      }
     } else if (isShown.current && !hasGuidance.current) {
-      // Nobody is moved away from what they entered since sending: it could be
-      // a danger. After a late answer they may be editing again.
-      if (hasChanged || isLate) setSaved(answer);
+      // Nobody is moved away from what they entered since sending (it could be
+      // a danger; after a late answer they may be editing again), or from the
+      // guidance of an earlier report.
+      if (hasChanged || isLate || hasEarlier.current) setSaved(answer);
       else {
         isOpening.current = true;
         setOpeningId(request.id);
@@ -70,18 +102,32 @@ export function NewRequest() {
     }
   };
 
-  if (emergency) {
+  const { answers, hasChanged } = emergencies;
+  if (answers.length > 0) {
     return (
       <EmergencyResult
-        request={emergency.request}
-        visitsHeldBack={emergency.visitsHeldBack}
-        hasChanged={emergency.hasChanged}
+        requests={[...answers.map(({ request }) => request), ...earlier]}
+        visitsHeldBack={answers.some(({ visitsHeldBack }) => visitsHeldBack)}
+        hasChanged={hasChanged}
       />
     );
   }
 
   return (
     <>
+      {earlier.length > 0 && (
+        <>
+          <SafetyGuidanceList
+            guidance={earlier.flatMap(({ safetyGuidance }) => safetyGuidance)}
+            headingAs="h2"
+          />
+          <p className="font-semibold text-red-800">
+            This is about a report you sent before, which is saved.
+            {/* The form says itself what has reached us of a saved one. */}
+            {!saved && " What is in the form below has not been sent."}
+          </p>
+        </>
+      )}
       <Link href="/requests" className="underline">
         Back to your requests
       </Link>
@@ -102,7 +148,8 @@ export function NewRequest() {
           />
           {units.data &&
             (units.data.myUnits.length === 0 ? (
-              <p>
+              // An alert, as it can take the place of a form being filled in.
+              <p role="alert">
                 No home is linked to your account, so you cannot send a request
                 here. Please contact your property manager.
               </p>
@@ -112,7 +159,11 @@ export function NewRequest() {
                 noticeRef={noticeRef}
                 saved={saved}
                 contentRef={contentRef}
+                onTyped={() => {
+                  hasTyped.current = true;
+                }}
                 onAnswer={handleAnswer}
+                onRefused={() => void units.refetch()}
               />
             ))}
         </>

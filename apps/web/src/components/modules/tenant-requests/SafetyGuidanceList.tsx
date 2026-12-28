@@ -2,17 +2,30 @@ import { useEffect, useRef } from "react";
 
 import type { SafetyGuidance } from "@abriz/types";
 
-/**
- * The API's words, unchanged. Takes the focus when it appears, so that it is
- * announced and cannot be missed: put it first on the page.
- */
-export function SafetyGuidanceList({
-  guidance,
-  headingAs: Heading,
-}: {
+interface Props {
   guidance: SafetyGuidance[];
   headingAs: "h1" | "h2";
-}) {
+}
+
+/**
+ * The API's words, unchanged. Takes the focus when it appears or a danger joins
+ * it, so that it is announced and cannot be missed: put it first on the page.
+ */
+export function SafetyGuidanceList({ guidance, headingAs }: Props) {
+  // Of several emergencies, each danger once.
+  const dangers = [
+    ...new Map(guidance.map((danger) => [danger.title, danger])).values(),
+  ];
+  // Anew when a danger joins: only that moves the focus and announces again.
+  const key = dangers
+    .map(({ title }) => title)
+    .sort()
+    .join();
+
+  return <Region key={key} guidance={dangers} headingAs={headingAs} />;
+}
+
+function Region({ guidance, headingAs: Heading }: Props) {
   const regionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {

@@ -302,6 +302,51 @@ describe("maintenance request logs", () => {
     },
   );
 
+  it("says of failed answers only whether they held a danger", async () => {
+    const { tenant, unit } = await household("House A");
+    const { id } = await harness.submit(tenant, unit);
+    const { clarifications } = await harness
+      .prisma()
+      .maintenanceRequest.update({
+        where: { id },
+        data: {
+          status: "NEEDS_INFORMATION",
+          clarifications: { create: { round: 1, key: "WHERE_EXACTLY" } },
+        },
+        select: { clarifications: true },
+      });
+    jest
+      .spyOn(harness.get(TenantRequestService), "find")
+      .mockRejectedValueOnce(unreachable());
+
+    const body = await graphql(
+      tenant,
+      `
+        mutation ($input: AnswerClarificationsInput!) {
+          answerClarifications(input: $input) {
+            id
+          }
+        }
+      `,
+      {
+        input: {
+          requestId: id,
+          answers: clarifications.map((asked) => ({
+            clarificationId: asked.id,
+            answer: personal.description,
+          })),
+        },
+      },
+    );
+
+    expect(codeOf(body)).toBe("SERVICE_UNAVAILABLE");
+    const output = written.join("\n");
+    expect(output).toContain("Could not store the answers of a tenant");
+    expect(output).toContain('"danger":true');
+    expect(output).not.toContain("FIRE_OR_SMOKE");
+    expectNoPersonalData();
+  });
+
   it("stores nothing when the answer cannot be read, and says so in the log", async () => {
     const { tenant, unit } = await household("House A");
     const input = urgent(unit);

@@ -2,13 +2,9 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
-import type {
-  ManagedRequestFieldsFragment,
-  RequestStatus,
-  ReviewReason,
-} from "@abriz/types";
+import type { ManagedRequestFieldsFragment, ReviewReason } from "@abriz/types";
 
 import { Card } from "~/components/ui/Card";
 import { listUrl, parseFilters } from "./filters";
@@ -23,8 +19,10 @@ import {
   ruleLabel,
   STATUS_LABELS,
   URGENCY_LABELS,
+  YES_NO_LABELS,
 } from "./labels";
 import { LoadFailed } from "./LoadFailed";
+import { ReviewForm } from "./ReviewForm";
 import { useManagedRequest } from "./use-managed-requests";
 
 type Activity = ManagedRequestFieldsFragment["activities"][number];
@@ -45,6 +43,11 @@ function noteText({ type }: Activity, note: string): string {
   }
   if (type === "TRIAGE_FAILED" || type === "TRIAGE_COMPLETED") {
     return labelOf(REVIEW_REASON_LABELS, note);
+  }
+  if (type === "MANAGER_REVIEWED") {
+    const [category = "", urgency = ""] = note.split(", ");
+
+    return `Category: ${labelOf(CATEGORY_LABELS, category)}. Urgency: ${labelOf(URGENCY_LABELS, urgency)}.`;
   }
 
   return note;
@@ -82,7 +85,7 @@ const TRIED_AGAIN: Partial<Record<ReviewReason, string>> = {
 
 /** Says when a person has to assess the request, or that the AI still does. */
 function AssessmentState({
-  request: { status, reviewReason, triage },
+  request: { status, reviewReason, triage, activities },
 }: {
   request: ManagedRequestFieldsFragment;
 }) {
@@ -106,37 +109,68 @@ function AssessmentState({
     );
   }
 
-  // An emergency is raised before the AI has looked at it.
+  // No attempt runs any more once a manager has decided. An emergency is raised
+  // before the AI has looked at it.
   const isRunning =
-    status === "SUBMITTED" ||
-    status === "TRIAGING" ||
-    (status === "EMERGENCY" && !triage);
+    !activities.some(({ type }) => type === "MANAGER_REVIEWED") &&
+    (status === "SUBMITTED" ||
+      status === "TRIAGING" ||
+      (status === "EMERGENCY" && !triage));
 
   return (
     isRunning && (
-      <p>The AI assessment is still running. Reload the page to see it.</p>
+      <p>
+        The AI assessment is still running. It appears here by itself when it is
+        finished.
+      </p>
     )
   );
 }
 
-/** The AI's questions are not put to the tenant yet, and never in an emergency. */
-function questionNote(status: RequestStatus): string {
-  if (status === "EMERGENCY") {
-    return "Nobody asks the tenant these. Ask them yourself when you call.";
-  }
+/** What the tenant was asked, and said. */
+function Questions({
+  request: { status, clarifications },
+}: {
+  request: ManagedRequestFieldsFragment;
+}) {
+  if (clarifications.length === 0) return null;
 
-  return status === "NEEDS_INFORMATION"
-    ? "Chosen, but not asked yet: the tenant has not seen them."
-    : "The tenant has not been asked these.";
+  return (
+    <Section title="Questions to the tenant">
+      {status === "NEEDS_INFORMATION" && (
+        <p className="text-sm text-slate-600">
+          The request is waiting for the tenant&apos;s answers.
+        </p>
+      )}
+      <dl className="space-y-2">
+        {clarifications.map(({ id, question, kind, answer }) => (
+          <div key={id}>
+            <dt className="text-sm font-medium">{question}</dt>
+            <dd className="whitespace-pre-wrap break-words">
+              {!answer
+                ? "No answer"
+                : kind === "YES_NO"
+                  ? labelOf(YES_NO_LABELS, answer)
+                  : answer}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
+  );
 }
 
 /** What the AI said, apart from the status and urgency that count. */
 function AiSuggestion({
-  request: { status, triage, safetyRules },
+  request: { status, triage, safetyRules, clarifications },
 }: {
   request: ManagedRequestFieldsFragment;
 }) {
   if (!triage) return null;
+  // Those that were asked are shown with their answers, below.
+  const unasked = triage.questions.filter(
+    (text) => !clarifications.some(({ question }) => question === text),
+  );
 
   return (
     <Card aria-label="AI suggestion" className="border-dashed border-slate-400">
@@ -177,13 +211,19 @@ function AiSuggestion({
           .join(", ") || "None."}
       </p>
       <h3 className="text-sm font-medium">Questions for the tenant</h3>
-      {triage.questions.length === 0 ? (
-        <p>None chosen.</p>
-      ) : (
+      {triage.questions.length === 0 && <p>None chosen.</p>}
+      {triage.questions.length > 0 && unasked.length === 0 && (
+        <p>The tenant was asked these, see below.</p>
+      )}
+      {unasked.length > 0 && (
         <>
-          <p className="text-sm text-slate-600">{questionNote(status)}</p>
+          <p className="text-sm text-slate-600">
+            {status === "EMERGENCY"
+              ? "Nobody asks the tenant these. Ask them yourself when you call."
+              : "The tenant has not been asked these."}
+          </p>
           <ul className="list-disc break-words pl-5">
-            {triage.questions.map((question) => (
+            {unasked.map((question) => (
               <li key={question}>{question}</li>
             ))}
           </ul>
@@ -193,11 +233,40 @@ function AiSuggestion({
   );
 }
 
+/**
+ * Says that a load has made the request an emergency. The text stays as it is,
+ * so it is announced once and not at every check.
+ */
+function NewEmergency({
+  request: { status, activities },
+}: {
+  request: ManagedRequestFieldsFragment;
+}) {
+  const isEmergency = status === "EMERGENCY";
+  const [wasCalm, setWasCalm] = useState(!isEmergency);
+  if (!isEmergency && !wasCalm) setWasCalm(true);
+  // What the manager raised needs no announcement.
+  const raisedBy = [...activities]
+    .reverse()
+    .find(({ toStatus }) => toStatus === "EMERGENCY")?.type;
+
+  return (
+    <div aria-live="assertive">
+      {isEmergency && wasCalm && raisedBy !== "MANAGER_REVIEWED" && (
+        <p className="rounded-lg border-2 border-red-700 bg-red-50 p-4 font-semibold text-red-800">
+          This request became an emergency while you had it open.
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Request({ request }: { request: ManagedRequestFieldsFragment }) {
   const { unit, urgency, category, hazards, safetyRules } = request;
 
   return (
     <>
+      <NewEmergency request={request} />
       <dl className="grid grid-cols-2 gap-1">
         <dt>Status</dt>
         <dd className="font-semibold">
@@ -245,8 +314,10 @@ function Request({ request }: { request: ManagedRequestFieldsFragment }) {
         <p className="whitespace-pre-wrap break-words">{request.description}</p>
       </Section>
       <AiSuggestion request={request} />
+      <Questions request={request} />
+      <ReviewForm key={request.id} request={request} />
       <Section title="Home and contact">
-        <p>
+        <p className="break-words">
           {unit.label}, {unit.propertyName}, {unit.propertyAddress}
         </p>
         <p className="break-words">{request.contactName}</p>
@@ -306,7 +377,12 @@ export function ManagedRequestDetail({ id }: { id: string }) {
       <h1 className="text-2xl font-semibold">Maintenance request</h1>
       <LoadFailed message={message} onRetry={() => void refetch()} />
       <p role="status">{!data && !error && "Loading…"}</p>
-      {data && <Request request={data.managedMaintenanceRequest} />}
+      {data && (
+        <Request
+          key={data.managedMaintenanceRequest.id}
+          request={data.managedMaintenanceRequest}
+        />
+      )}
     </>
   );
 }

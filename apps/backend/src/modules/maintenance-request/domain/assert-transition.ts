@@ -7,7 +7,8 @@ const ALLOWED: Record<RequestStatus, RequestStatus[]> = {
   NEEDS_INFORMATION: ["TRIAGING", "EMERGENCY", "READY_FOR_DISPATCH"],
   // Only while no safety rule has fired. Statuses alone cannot show that: the caller checks it.
   EMERGENCY: ["READY_FOR_DISPATCH"],
-  READY_FOR_DISPATCH: [],
+  // A manager's correction, or a danger that a tenant reports late.
+  READY_FOR_DISPATCH: ["EMERGENCY"],
 };
 
 export function assertTransition(from: RequestStatus, to: RequestStatus): void {

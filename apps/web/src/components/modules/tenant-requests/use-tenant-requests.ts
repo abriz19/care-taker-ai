@@ -1,13 +1,21 @@
 import { useEffect } from "react";
-import { skipToken, useMutation, useQuery } from "@tanstack/react-query";
+import {
+  skipToken,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { ApiError } from "@abriz/shared";
 import {
+  AnswerClarificationsDocument,
   MyMaintenanceRequestDocument,
   MyMaintenanceRequestsDocument,
   MyMaintenanceRequestStatusDocument,
   MyUnitsDocument,
   SubmitMaintenanceRequestDocument,
+  type ClarificationAnswerInput,
+  type MyMaintenanceRequestQuery,
   type TenantRequestFieldsFragment,
 } from "@abriz/types";
 
@@ -34,10 +42,35 @@ export interface SubmitAnswer {
 const currentUid = () => getFirebaseAuth()?.currentUser?.uid;
 
 /**
- * Sends a request and gives up waiting after a while, with the error of a
- * network failure. The request itself goes on: `onAnswer` gets its answer also
- * then, and also when the form is gone, but never for another person.
+ * Sends and gives up waiting after a while, with the error of a network failure.
+ * The sending itself goes on: `onAnswer` gets its answer also then, and also
+ * when the screen is gone, but never for another person.
  */
+async function sendAndGiveUp<Result>(
+  send: () => Promise<Result>,
+  onAnswer: (result: Result, isLate: boolean) => void | Promise<void>,
+): Promise<void> {
+  const sender = currentUid();
+  let isLate = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const answered = send().then(async (result) => {
+    if (currentUid() === sender) await onAnswer(result, isLate);
+  });
+  const givenUp = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      isLate = true;
+      reject(new ApiError("network", "The server did not answer in time."));
+    }, GIVE_UP_AFTER);
+  });
+
+  try {
+    await Promise.race([answered, givenUp]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export function useSubmitRequest({
   onAnswer,
   onError,
@@ -46,32 +79,58 @@ export function useSubmitRequest({
   onError: (error: Error, submission: SentSubmission) => void;
 }) {
   return useMutation({
-    mutationFn: async ({ input, visitsHeldBack, content }: SentSubmission) => {
-      const sender = currentUid();
-      let isLate = false;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-
-      const answered = apiClient
-        .request(SubmitMaintenanceRequestDocument, { input })
-        .then(({ submitMaintenanceRequest: request }) => {
-          if (currentUid() === sender) {
-            onAnswer({ request, content, visitsHeldBack, isLate });
-          }
-        });
-      const givenUp = new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => {
-          isLate = true;
-          reject(new ApiError("network", "The server did not answer in time."));
-        }, GIVE_UP_AFTER);
-      });
-
-      try {
-        await Promise.race([answered, givenUp]);
-      } finally {
-        clearTimeout(timer);
-      }
-    },
+    mutationFn: ({ input, visitsHeldBack, content }: SentSubmission) =>
+      sendAndGiveUp(
+        () => apiClient.request(SubmitMaintenanceRequestDocument, { input }),
+        ({ submitMaintenanceRequest: request }, isLate) =>
+          onAnswer({ request, content, visitsHeldBack, isLate }),
+      ),
     // Offline, fail at once: a paused submit would show nothing at all.
+    networkMode: "always",
+    onError,
+  });
+}
+
+export function useAnswerClarifications(
+  requestId: string,
+  {
+    onAnswer,
+    onError,
+  }: {
+    onAnswer: (
+      request: TenantRequestFieldsFragment,
+      answers: ClarificationAnswerInput[],
+    ) => void;
+    onError: (error: Error, answers: ClarificationAnswerInput[]) => void;
+  },
+) {
+  const queryClient = useQueryClient();
+
+  const keep = async (request: TenantRequestFieldsFragment) => {
+    const queryKey = ["my-request", requestId];
+    // A load that is under way can hold what was there before the answers.
+    await queryClient.cancelQueries({ queryKey });
+    queryClient.setQueryData<MyMaintenanceRequestQuery>(queryKey, (current) =>
+      // A late answer must not undo what a newer one brought.
+      current && current.myMaintenanceRequest.updatedAt > request.updatedAt
+        ? current
+        : { myMaintenanceRequest: request },
+    );
+    void queryClient.invalidateQueries({ queryKey: ["my-requests"] });
+  };
+
+  return useMutation({
+    mutationFn: (answers: ClarificationAnswerInput[]) =>
+      sendAndGiveUp(
+        () =>
+          apiClient.request(AnswerClarificationsDocument, {
+            input: { requestId, answers },
+          }),
+        async ({ answerClarifications: request }) => {
+          await keep(request);
+          onAnswer(request, answers);
+        },
+      ),
     networkMode: "always",
     onError,
   });
@@ -87,10 +146,14 @@ export const useMyUnits = () =>
     networkMode: "always",
   });
 
+/** Asked again while the page is visible, so that an emergency shows. */
 export const useMyRequests = () =>
   useQuery({
     queryKey: ["my-requests"],
     queryFn: () => apiClient.request(MyMaintenanceRequestsDocument, {}),
+    staleTime: 0,
+    refetchInterval: STATUS_INTERVAL,
+    refetchIntervalInBackground: false,
     networkMode: "always",
   });
 
@@ -103,13 +166,12 @@ export function useMyRequest(id: string) {
   });
   const request = detail.data?.myMaintenanceRequest;
 
-  // Nothing follows READY_FOR_DISPATCH.
+  // Every status: a late danger or a manager can still raise a decided request.
   const poll = useQuery({
     queryKey: ["my-request-status", id],
-    queryFn:
-      request && request.status !== "READY_FOR_DISPATCH"
-        ? () => apiClient.request(MyMaintenanceRequestStatusDocument, { id })
-        : skipToken,
+    queryFn: request
+      ? () => apiClient.request(MyMaintenanceRequestStatusDocument, { id })
+      : skipToken,
     refetchInterval: STATUS_INTERVAL,
     refetchIntervalInBackground: false,
     networkMode: "always",

@@ -128,6 +128,9 @@ export class ManagedMaintenanceRequestModel {
   })
   reviewReason: ReviewReason | null;
 
+  @Field({ description: "Whether a manager can set category and urgency now." })
+  reviewable: boolean;
+
   @Field(() => [SafetyHazard])
   hazards: SafetyHazard[];
 

@@ -58,6 +58,7 @@ const stored: TenantRequestFieldsFragment = {
   contactName: "Test Tenant",
   contactPhone: "555 0100",
   safetyGuidance: [],
+  openQuestions: [],
   createdAt: "2030-01-01T09:00:00.000Z",
   updatedAt: "2030-01-01T09:00:00.000Z",
 };
@@ -83,7 +84,8 @@ const renderForm = async (
       document: unknown,
       variables: { input: SubmitMaintenanceRequestInput },
     ) => {
-      if (document === MyUnitsDocument) return { myUnits: units };
+      // A copy, so that a test can change what the next load finds.
+      if (document === MyUnitsDocument) return { myUnits: [...units] };
       sent.push(variables.input);
       const answer = answers.shift() ?? (() => Promise.resolve(stored));
 
@@ -830,7 +832,8 @@ describe("the tenant's request form", () => {
 
     return first;
   };
-  const NOT_SENT_SINCE = /What you changed after pressing Send was not sent/;
+  const NOT_SENT_SINCE =
+    /What you changed after pressing Send is not part of this request/;
   const tickGas = () => fireEvent.click(box("You smell gas"));
   const typeGas = () => type("What is the problem?", "I smell gas.");
 
@@ -1325,5 +1328,207 @@ describe("the tenant's request form", () => {
 
     expect((await summary()).textContent).toContain(UNCONFIRMED);
     expect(sent).toHaveLength(1);
+  });
+
+  const NOT_PART =
+    /What you changed after pressing Send is not part of this request/;
+  const gasEmergency: TenantRequestFieldsFragment = {
+    ...emergency,
+    id: "request-2",
+    safetyGuidance: [
+      { title: "Possible gas leak", steps: ["Do not use any switch."] },
+    ],
+  };
+  const region = () =>
+    screen.getByRole("region", { name: "Emergency: read this now" });
+
+  /** A send given up on, then a second one with a danger added. */
+  const twoUnderWay = async () => {
+    const first = held();
+    const second = held();
+    await renderForm([first.answer, second.answer]);
+    fill();
+    vi.useFakeTimers();
+    send();
+    await wait(31_000);
+    fireEvent.click(box("You smell gas"));
+    send();
+    await wait(100);
+
+    return { first, second };
+  };
+
+  it.each([["first"], ["second"]])(
+    "keeps the guidance of both emergencies when the %s send answers first",
+    async (which) => {
+      const { first, second } = await twoUnderWay();
+      const answers = [
+        () => first.give(emergency),
+        () => second.give(gasEmergency),
+      ];
+      if (which === "second") answers.reverse();
+      answers[0]?.();
+      await wait(100);
+      screen.getByRole("link", { name: "Back to your requests" }).focus();
+      answers[1]?.();
+      await wait(100);
+
+      expect(screen.getByText("Leave the building now.")).toBeTruthy();
+      expect(screen.getByText("Do not use any switch.")).toBeTruthy();
+      expect(document.activeElement).toBe(region());
+      expect(screen.getByText(/Your requests are saved/)).toBeTruthy();
+      // The second send held what the form holds.
+      expect(screen.queryByText(NOT_PART)).toBeNull();
+    },
+  );
+
+  it("keeps the guidance when a later answer is no emergency", async () => {
+    const { first, second } = await twoUnderWay();
+    first.give(emergency);
+    await wait(100);
+    second.give({ ...stored, id: "request-2" });
+    await wait(100);
+
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    expect(screen.getByText(NOT_PART)).toBeTruthy();
+    expect(fake.replace).not.toHaveBeenCalled();
+  });
+
+  it("announces a late answer without taking the focus from a field", async () => {
+    const late = await giveUp();
+    box("What is the problem?").focus();
+    type("What is the problem?", "The tap pours.");
+    late.give(stored);
+    await wait(100);
+
+    expect(summaryBox()?.textContent).toContain("Your request is saved");
+    expect(document.activeElement).toBe(box("What is the problem?"));
+  });
+
+  it("announces a failure without taking the focus from a field", async () => {
+    let fail: (error: Error) => void = () => undefined;
+    await renderForm([
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    ]);
+    fill();
+    send();
+    await nthInput(0);
+    box("Your name").focus();
+    await act(async () => {
+      fail(new ApiError("network", "Could not reach the server."));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect((await summary()).textContent).toContain(UNCONFIRMED);
+    expect(document.activeElement).toBe(box("Your name"));
+  });
+
+  it("shows an earlier report's emergency above a form being filled in", async () => {
+    const { answer } = await leaveWhileSending();
+    await renderForm([() => Promise.resolve({ ...stored, id: "request-2" })]);
+    type("What is the problem?", "The window is stuck.");
+    box("What is the problem?").focus();
+    await answer(emergency);
+
+    expect(fake.push).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(region());
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    expect(screen.getByText(/a report you sent before/)).toBeTruthy();
+    expect(box("What is the problem?").value).toBe("The window is stuck.");
+
+    // Sending the new one does not lead away from that guidance.
+    fireEvent.click(box("None of these"));
+    type("Visit 1: from", "2030-01-02T09:00");
+    type("Visit 1: until", "2030-01-02T11:00");
+    send();
+
+    await vi.waitFor(() =>
+      expect(summaryBox()?.textContent).toContain("Your request is saved"),
+    );
+    expect(fake.replace).not.toHaveBeenCalled();
+    expect(screen.getByText("Leave the building now.")).toBeTruthy();
+    // Sent now, and the page says nothing else.
+    expect(summaryBox()?.textContent).toContain(UNCHANGED);
+    expect(screen.queryByText(/has not been sent/)).toBeNull();
+    expect(screen.getByText(/a report you sent before/)).toBeTruthy();
+  });
+
+  it("goes to the emergency from a new form that nothing was entered in", async () => {
+    const { answer } = await leaveWhileSending();
+    await renderForm();
+    await answer(emergency);
+
+    expect(fake.push).toHaveBeenCalledWith("/requests/request-1");
+  });
+
+  const GONE = "This home is no longer linked to your account";
+  const unitNotFound: Answer = () =>
+    Promise.reject(new ApiError("request", "Unit not found."));
+  const flats = [1, 2, 3].map((number) =>
+    unit(`unit-${number}`, `Flat ${number}`),
+  );
+  const choice = () => box("Which home is this about?");
+
+  /** Sends for the first of `homes`, whose tenancy has ended by then. */
+  const sendForEndedHome = async (homes: UnitFieldsFragment[]) => {
+    const linked = [...homes];
+    await renderForm([unitNotFound], linked);
+    fill();
+    if (homes.length > 1) type("Which home is this about?", "unit-1");
+    linked.shift();
+    send();
+  };
+
+  it("offers the homes that are left when one is taken away", async () => {
+    await sendForEndedHome(flats);
+
+    await vi.waitFor(() => expect(summaryBox()?.textContent).toContain(GONE));
+    expect(screen.queryByRole("option", { name: /Flat 1/ })).toBeNull();
+    expect(screen.getByRole("option", { name: /Flat 2/ })).toBeTruthy();
+    expect(choice().value).toBe("");
+    expect(document.activeElement).toBe(summaryBox());
+    expect(box("What is the problem?").value).toBe("The tap drips.");
+
+    // Nothing goes out for the home that is gone.
+    send();
+    expect(sent).toHaveLength(1);
+    type("Which home is this about?", "unit-3");
+    send();
+
+    expect((await nthInput(1))?.unitId).toBe("unit-3");
+  });
+
+  it("shows the one home that is left and keeps what was typed", async () => {
+    await sendForEndedHome(flats.slice(0, 2));
+
+    await vi.waitFor(() => expect(summaryBox()?.textContent).toContain(GONE));
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(screen.getByText(/Flat 2, Test House/)).toBeTruthy();
+    expect(box("What is the problem?").value).toBe("The tap drips.");
+    send();
+
+    expect((await nthInput(1))?.unitId).toBe("unit-2");
+  });
+
+  it("says that no home is linked when none is left", async () => {
+    await sendForEndedHome([HOME]);
+
+    const text = await screen.findByText(/No home is linked/);
+    expect(text.getAttribute("role")).toBe("alert");
+    expect(notices()).toHaveLength(1);
+  });
+
+  it("keeps the home and the failure when the home is still linked", async () => {
+    await renderForm([unitNotFound], flats);
+    fill();
+    type("Which home is this about?", "unit-2");
+    send();
+
+    expect((await summary()).textContent).toContain("Unit not found.");
+    expect(choice().value).toBe("unit-2");
+    expect(summaryBox()?.textContent).not.toContain(GONE);
   });
 });
