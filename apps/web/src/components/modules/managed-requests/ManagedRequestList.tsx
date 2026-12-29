@@ -19,7 +19,7 @@ import {
   URGENCY_LABELS,
 } from "./labels";
 import { LoadFailed } from "./LoadFailed";
-import { useManagedRequests } from "./use-managed-requests";
+import { ownEmergencies, useManagedRequests } from "./use-managed-requests";
 
 type Item =
   ManagedMaintenanceRequestsQuery["managedMaintenanceRequests"]["items"][number];
@@ -28,6 +28,43 @@ const isEmergencyItem = ({ status, urgency }: Item) =>
   status === "EMERGENCY" || urgency === "EMERGENCY";
 
 const PAGE_SIZE = 25;
+
+/**
+ * The emergencies to announce: those that were none, or not there, when this
+ * view was first shown. A page gets the items of its neighbours at its ends, so
+ * what appears there beyond everything that stayed has only moved. From the next
+ * page only an emergency can have moved up that sorts after the page's last item
+ * as first shown: one that is older than it, as emergencies are listed first and
+ * then by age.
+ */
+function newOnes(
+  items: Item[],
+  known: { ids: string[]; emergencies: string[]; last: Item | undefined },
+  page: number,
+): Item[] {
+  const stayed = items.flatMap(({ id }, index) =>
+    known.ids.includes(id) ? [index] : [],
+  );
+  const { last } = known;
+  const hasMoved = ({ id, createdAt }: Item, index: number) =>
+    !known.ids.includes(id) &&
+    stayed.length > 0 &&
+    // Over from the page before, or up from the next one.
+    ((page > 1 && index < Math.min(...stayed)) ||
+      (items.length === PAGE_SIZE &&
+        index > Math.max(...stayed) &&
+        last !== undefined &&
+        isEmergencyItem(last) &&
+        createdAt < last.createdAt));
+
+  return items.filter(
+    (item, index) =>
+      isEmergencyItem(item) &&
+      !known.emergencies.includes(item.id) &&
+      !ownEmergencies.has(item.id) &&
+      !hasMoved(item, index),
+  );
+}
 
 function Filter({
   label,
@@ -68,20 +105,26 @@ export function ManagedRequestList() {
     ? Math.max(1, Math.ceil(page.totalCount / PAGE_SIZE))
     : 1;
 
-  // The emergencies that were there when this view was first shown.
+  // What was there when this view was first shown.
   const view = listUrl(filters);
-  const [known, setKnown] = useState<{ view: string; ids: string[] }>();
+  const [known, setKnown] = useState<{
+    view: string;
+    ids: string[];
+    emergencies: string[];
+    /** The page's last item, when the page was full. */
+    last: Item | undefined;
+  }>();
   if (page && known?.view !== view) {
     setKnown({
       view,
-      ids: page.items.filter(isEmergencyItem).map((i) => i.id),
+      ids: page.items.map(({ id }) => id),
+      emergencies: page.items.filter(isEmergencyItem).map(({ id }) => id),
+      last: page.items[PAGE_SIZE - 1],
     });
   }
   const newEmergencies =
     page && known?.view === view
-      ? page.items.filter(
-          (item) => isEmergencyItem(item) && !known.ids.includes(item.id),
-        )
+      ? newOnes(page.items, known, filters.page)
       : [];
 
   // A new filter starts at the first page.
@@ -95,7 +138,7 @@ export function ManagedRequestList() {
   return (
     <>
       {/* Always there, so that an emergency that comes in is announced. */}
-      <div aria-live="assertive">
+      <div aria-live="assertive" aria-atomic="true">
         {newEmergencies.length > 0 && (
           <div className="space-y-1 rounded-lg border-2 border-red-700 bg-red-50 p-4 text-red-900">
             <p className="font-semibold">Emergency, new in this list</p>

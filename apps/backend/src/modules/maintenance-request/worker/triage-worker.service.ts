@@ -5,10 +5,13 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { HttpAdapterHost } from "@nestjs/core";
 
+import type { Configuration } from "@config";
 import { AiClient, AiError, type AiFailure } from "@infrastructure/ai";
 import { parseTriageOutput, type TriageOutput } from "../domain";
+import { RequestPhotosService } from "../services/request-photos.service";
 import { triagePrompt } from "../services/triage-prompt";
 import { describeError } from "../services/write-errors";
 import {
@@ -68,7 +71,9 @@ export class TriageWorker implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly queue: TriageQueue,
     private readonly ai: AiClient,
+    private readonly photos: RequestPhotosService,
     private readonly httpAdapterHost: HttpAdapterHost,
+    private readonly config: ConfigService<Configuration, true>,
   ) {}
 
   /** Starts with the server. Tests and scripts do not listen, so there it stays off. */
@@ -81,7 +86,7 @@ export class TriageWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Waits for a running transaction, not for a running AI call. That request
+   * Waits for a running transaction, not for a running download or AI call. That request
    * can be claimed again at once.
    */
   async onModuleDestroy(): Promise<void> {
@@ -145,9 +150,24 @@ export class TriageWorker implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    // Before the photos: without a key they would be loaded for nothing, and a
+    // storage that is down as well would hide the reason.
+    if (!this.config.get("ai", { infer: true }).apiKey) {
+      return this.failed(claim, "NOT_CONFIGURED", FAILURES.NOT_CONFIGURED);
+    }
+
+    let jpegs: Buffer[] | typeof STOPPED;
+    try {
+      jpegs = await this.unlessStopped(this.photos.load(claim.photoKeys));
+    } catch {
+      // Never assessed without them: the manager would not know that a photo was not seen.
+      return this.failed(claim, "PHOTO_UNAVAILABLE", FAILURES.UNAVAILABLE);
+    }
+    if (jpegs === STOPPED) return STOPPED;
+
     try {
       const answer = await this.unlessStopped(
-        this.ai.generateJson(triagePrompt(claim.subject)),
+        this.ai.generateJson(triagePrompt(claim.subject, jpegs)),
       );
       if (answer === STOPPED) return STOPPED;
 

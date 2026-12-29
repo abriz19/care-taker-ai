@@ -44,6 +44,7 @@ const stored = (
     propertyAddress: "1 Test Street",
   },
   description: "The tap drips.",
+  photos: [],
   visitWindows: [],
   permissionToEnter: true,
   contactName: "Test Tenant",

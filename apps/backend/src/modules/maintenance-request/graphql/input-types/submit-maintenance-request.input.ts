@@ -50,6 +50,17 @@ export class SubmitMaintenanceRequestInput {
   @TrimmedText(3, 2000)
   description: string;
 
+  @Field(() => [ID], {
+    description:
+      "The uploadIds of 0 to 3 photos that are uploaded, in their order.",
+  })
+  @ArrayMaxSize(3)
+  @ArrayUnique((id: unknown) =>
+    typeof id === "string" ? id.toLowerCase() : id,
+  )
+  @IsUUID(undefined, { each: true })
+  photoUploadIds: string[];
+
   @Field(() => [SafetyHazard], {
     description: "What the tenant says is happening right now.",
   })

@@ -9,12 +9,17 @@ import type { TenantRequestFieldsFragment } from "@abriz/types";
 
 import { EmergencyNotice } from "./EmergencyNotice";
 import { EmergencyResult } from "./EmergencyResult";
+import { missingPhotosText } from "./labels";
 import { showOnScreen, useTakesLateEmergencies } from "./late-emergency";
 import { LoadFailed } from "./LoadFailed";
 import { RequestForm } from "./RequestForm";
 import { SafetyGuidanceList } from "./SafetyGuidanceList";
 import { SavedNotice } from "./SavedNotice";
-import { useMyUnits, type SubmitAnswer } from "./use-tenant-requests";
+import {
+  useMyUnits,
+  type SentForm,
+  type SubmitAnswer,
+} from "./use-tenant-requests";
 
 export function NewRequest() {
   const units = useMyUnits();
@@ -29,11 +34,12 @@ export function NewRequest() {
   // Of reports sent from a page that the tenant has left since.
   const [earlier, setEarlier] = useState<TenantRequestFieldsFragment[]>([]);
   const [saved, setSaved] = useState<SubmitAnswer>();
+  const [hasPressedSend, setHasPressedSend] = useState(false);
   const [openingId, setOpeningId] = useState<string>();
   const noticeRef = useRef<HTMLElement>(null);
   const openingRef = useRef<HTMLDivElement>(null);
-  // What the form holds now, to compare with what an answered send held.
-  const contentRef = useRef("");
+  // Whether the form holds nothing that an answered send did not have.
+  const holdsRef = useRef<(sent: SentForm) => boolean>(() => false);
   // Refs, because an answer can come after the page is gone.
   const isShown = useRef(false);
   const hasGuidance = useRef(false);
@@ -66,12 +72,19 @@ export function NewRequest() {
   }, [openingId]);
 
   const handleAnswer = (answer: SubmitAnswer) => {
-    const { request, content, isLate } = answer;
-    const inForm = contentRef.current;
-    const hasChanged = inForm !== content;
+    const { request, isLate } = answer;
+    const holds = holdsRef.current;
+    const hasChanged = !holds(answer);
     const isEmergency =
       request.status === "EMERGENCY" || request.safetyGuidance.length > 0;
     void queryClient.invalidateQueries({ queryKey: ["my-requests"] });
+    // For the pages that show this request and cannot know what was chosen. Kept
+    // while the app is open, also while nothing shows it.
+    queryClient.setQueryDefaults(["missing-photos"], { gcTime: Infinity });
+    queryClient.setQueryData(
+      ["missing-photos", request.id],
+      answer.missingPhotos,
+    );
 
     if (isEmergency) {
       hasGuidance.current = true;
@@ -83,7 +96,7 @@ export function NewRequest() {
 
           return {
             answers,
-            hasChanged: !answers.some((sent) => sent.content === inForm),
+            hasChanged: !answers.some(holds),
           };
         });
       } else if (isShown.current || !showOnScreen(request)) {
@@ -102,13 +115,23 @@ export function NewRequest() {
     }
   };
 
+  const missingFrom = (requests: TenantRequestFieldsFragment[]) =>
+    [...new Set(requests.map(({ id }) => id))].reduce(
+      (sum, id) =>
+        sum + (queryClient.getQueryData<number>(["missing-photos", id]) ?? 0),
+      0,
+    );
+
   const { answers, hasChanged } = emergencies;
   if (answers.length > 0) {
+    const requests = [...answers.map(({ request }) => request), ...earlier];
+
     return (
       <EmergencyResult
-        requests={[...answers.map(({ request }) => request), ...earlier]}
+        requests={requests}
         visitsHeldBack={answers.some(({ visitsHeldBack }) => visitsHeldBack)}
         hasChanged={hasChanged}
+        missingPhotos={missingFrom(requests)}
       />
     );
   }
@@ -123,9 +146,12 @@ export function NewRequest() {
           />
           <p className="font-semibold text-red-800">
             This is about a report you sent before, which is saved.
-            {/* The form says itself what has reached us of a saved one. */}
-            {!saved && " What is in the form below has not been sent."}
+            {/* After Send, the form says itself what became of it. */}
+            {!hasPressedSend && " What is in the form below has not been sent."}
           </p>
+          {missingFrom(earlier) > 0 && (
+            <p>{missingPhotosText(missingFrom(earlier))}</p>
+          )}
         </>
       )}
       <Link href="/requests" className="underline">
@@ -158,10 +184,11 @@ export function NewRequest() {
                 units={units.data.myUnits}
                 noticeRef={noticeRef}
                 saved={saved}
-                contentRef={contentRef}
+                holdsRef={holdsRef}
                 onTyped={() => {
                   hasTyped.current = true;
                 }}
+                onSend={() => setHasPressedSend(true)}
                 onAnswer={handleAnswer}
                 onRefused={() => void units.refetch()}
               />

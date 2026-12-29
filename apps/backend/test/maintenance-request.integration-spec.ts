@@ -226,6 +226,7 @@ describe("maintenance requests", () => {
     submissionId: randomUUID(),
     unitId,
     description: "The kitchen tap drips.",
+    photoUploadIds: [],
     reportedHazards: [],
     visitWindows: [
       {
@@ -250,6 +251,7 @@ describe("maintenance requests", () => {
       const {
         submissionId: _submissionId,
         unitId: _unitId,
+        photoUploadIds: _photoUploadIds,
         reportedHazards: _reportedHazards,
         ...content
       } = input;

@@ -24,20 +24,31 @@ import { getFirebaseAuth } from "~/libs/firebase";
 import type { Submission } from "./form-data";
 
 const STATUS_INTERVAL = 30_000;
+// The links to photos end after 10 minutes.
+const PHOTO_LINK_INTERVAL = 5 * 60_000;
 const GIVE_UP_AFTER = 30_000;
 
 export type SentSubmission = Submission & {
   /** What the form held when it was sent, as text, to see later changes. */
   content: string;
+  /** The keys of the photos that were chosen, sent or not. */
+  chosenPhotos: number[];
 };
 
 export interface SubmitAnswer {
   request: TenantRequestFieldsFragment;
   content: string;
+  chosenPhotos: number[];
   visitsHeldBack: boolean;
+  photoUploadIds: string[];
+  /** Chosen photos that the request does not have, whoever left them out. */
+  missingPhotos: number;
   /** It came after the form had already given up waiting. */
   isLate: boolean;
 }
+
+/** What tells whether a form still holds what a send held. */
+export type SentForm = Pick<SubmitAnswer, "content" | "chosenPhotos">;
 
 const currentUid = () => getFirebaseAuth()?.currentUser?.uid;
 
@@ -79,11 +90,27 @@ export function useSubmitRequest({
   onError: (error: Error, submission: SentSubmission) => void;
 }) {
   return useMutation({
-    mutationFn: ({ input, visitsHeldBack, content }: SentSubmission) =>
+    mutationFn: ({
+      input,
+      visitsHeldBack,
+      content,
+      chosenPhotos,
+    }: SentSubmission) =>
       sendAndGiveUp(
         () => apiClient.request(SubmitMaintenanceRequestDocument, { input }),
         ({ submitMaintenanceRequest: request }, isLate) =>
-          onAnswer({ request, content, visitsHeldBack, isLate }),
+          onAnswer({
+            request,
+            content,
+            chosenPhotos,
+            visitsHeldBack,
+            photoUploadIds: input.photoUploadIds,
+            missingPhotos: Math.max(
+              0,
+              chosenPhotos.length - request.photos.length,
+            ),
+            isLate,
+          }),
       ),
     // Offline, fail at once: a paused submit would show nothing at all.
     networkMode: "always",
@@ -162,6 +189,11 @@ export function useMyRequest(id: string) {
   const detail = useQuery({
     queryKey: ["my-request", id],
     queryFn: () => apiClient.request(MyMaintenanceRequestDocument, { id }),
+    refetchInterval: (query) =>
+      query.state.data?.myMaintenanceRequest.photos.length
+        ? PHOTO_LINK_INTERVAL
+        : false,
+    refetchIntervalInBackground: false,
     networkMode: "always",
   });
   const request = detail.data?.myMaintenanceRequest;

@@ -9,6 +9,7 @@ import { AuthModule, FirebaseGuard } from "@infrastructure/auth";
 import { AllExceptionsFilter } from "@infrastructure/errors";
 import { GraphQLModule } from "@infrastructure/graphql";
 import { PrismaModule } from "@infrastructure/prisma";
+import { StorageModule } from "@infrastructure/storage";
 import { MODULES } from "../modules";
 
 @Module({
@@ -19,6 +20,7 @@ import { MODULES } from "../modules";
     PrismaModule,
     AuthModule,
     AiModule,
+    StorageModule,
     ...MODULES,
   ],
   providers: [
