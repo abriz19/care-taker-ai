@@ -19,6 +19,10 @@ fragment TenantRequestFields on TenantMaintenanceRequest {
   unit {
     ...UnitFields
   }
+  photos {
+    id
+    url
+  }
   visitWindows {
     startsAt
     endsAt
@@ -54,6 +58,10 @@ fragment ManagedRequestFields on ManagedMaintenanceRequest {
   updatedAt
   unit {
     ...UnitFields
+  }
+  photos {
+    id
+    url
   }
   visitWindows {
     startsAt
@@ -139,6 +147,18 @@ query ManagedMaintenanceRequests($filter: ManagedRequestFilter, $page: Int!) {
 query ManagedMaintenanceRequest($id: ID!) {
   managedMaintenanceRequest(id: $id) {
     ...ManagedRequestFields
+  }
+}
+
+mutation CreatePhotoUpload {
+  createPhotoUpload {
+    uploadId
+    url
+    expiresAt
+    headers {
+      name
+      value
+    }
   }
 }
 

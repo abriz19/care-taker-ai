@@ -11,9 +11,14 @@ import { NEVER } from "rxjs";
 
 import type { Configuration } from "@config";
 import { AiClient } from "@infrastructure/ai";
+import { RequestPhotosService } from "../src/modules/maintenance-request/services/request-photos.service";
 import { TriageQueue } from "../src/modules/maintenance-request/worker/triage-queue.service";
 import { TriageWorker } from "../src/modules/maintenance-request/worker/triage-worker.service";
-import { createHarness, inputFor } from "./maintenance-request.fixtures";
+import {
+  aiConfigWith,
+  createHarness,
+  inputFor,
+} from "./maintenance-request.fixtures";
 
 const ANSWER = JSON.stringify({
   category: "PLUMBING",
@@ -112,9 +117,13 @@ describe("triage with the real AI client", () => {
         include: { tasks: true },
       });
 
-    worker = new TriageWorker(harness.get(TriageQueue), ai, {
-      listen$: NEVER,
-    } as unknown as HttpAdapterHost);
+    worker = new TriageWorker(
+      harness.get(TriageQueue),
+      ai,
+      harness.get(RequestPhotosService),
+      { listen$: NEVER } as unknown as HttpAdapterHost,
+      aiConfigWith(),
+    );
     worker.start();
     const end = Date.now() + 4_000;
     while ((await stored(next.id)).status !== "READY_FOR_DISPATCH") {

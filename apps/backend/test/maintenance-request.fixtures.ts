@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { INestApplication, LoggerService, Type } from "@nestjs/common";
+import {
+  ServiceUnavailableException,
+  type INestApplication,
+  type LoggerService,
+  type Type,
+} from "@nestjs/common";
+import type { ConfigService } from "@nestjs/config";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
 import { UserRole } from "@prisma/client";
@@ -8,10 +14,13 @@ import { NEVER } from "rxjs";
 import request from "supertest";
 import type { App } from "supertest/types";
 
+import type { Configuration } from "@config";
 import { AiClient, AiError, type JsonRequest } from "@infrastructure/ai";
 import { FIREBASE_JWKS } from "@infrastructure/auth";
 import { PrismaService } from "@infrastructure/prisma";
+import { ObjectStorage } from "@infrastructure/storage";
 import { AppModule, configureApp } from "../src/app";
+import { RequestPhotosService } from "../src/modules/maintenance-request/services/request-photos.service";
 import { TriageQueue } from "../src/modules/maintenance-request/worker/triage-queue.service";
 import { TriageWorker } from "../src/modules/maintenance-request/worker/triage-worker.service";
 
@@ -73,6 +82,7 @@ export const inputFor = (unitId: string, change: object = {}) => ({
   submissionId: randomUUID(),
   unitId,
   description: "The kitchen tap drips.",
+  photoUploadIds: [] as string[],
   reportedHazards: [] as string[],
   visitWindows: [
     {
@@ -100,6 +110,13 @@ export const aiAnswer = (change: object = {}) => ({
   ...change,
 });
 
+/** The settings a worker reads. An empty key switches the AI off. */
+export const aiConfigWith = (apiKey = "test-key") =>
+  ({ get: () => ({ apiKey }) }) as unknown as ConfigService<
+    Configuration,
+    true
+  >;
+
 /** Stands in for Gemini. It replies by a marker in the description, so rows of other runs change nothing. */
 export function createFakeAi() {
   const replies = new Map<string, () => Promise<unknown>>();
@@ -119,6 +136,70 @@ export function createFakeAi() {
   return { replies, sent, client };
 }
 
+type StorageMethod = keyof ObjectStorage;
+
+/** Stands in for the bucket, in memory. `failing` and `hanging` hold methods, or "method key". */
+export function createFakeStorage() {
+  const objects = new Map<string, Buffer>();
+  const calls: { method: StorageMethod; key: string }[] = [];
+  const failing = new Set<string>();
+  const hanging = new Set<string>();
+  const hooks: { onCall?: (method: StorageMethod, key: string) => unknown } =
+    {};
+
+  const run = async <T>(
+    method: StorageMethod,
+    key: string,
+    work: () => T,
+  ): Promise<T> => {
+    calls.push({ method, key });
+    await hooks.onCall?.(method, key);
+    const isIn = (set: Set<string>) =>
+      set.has("all") || set.has(method) || set.has(`${method} ${key}`);
+    if (isIn(hanging)) await new Promise(() => undefined);
+    if (isIn(failing)) {
+      throw new ServiceUnavailableException("Photo uploads are not available.");
+    }
+
+    return work();
+  };
+  const read = (key: string) => {
+    const bytes = objects.get(key);
+    if (!bytes) throw new ServiceUnavailableException("Nothing there");
+
+    return bytes;
+  };
+
+  const client = {
+    createUploadUrl: (key: string, contentType: string, maxBytes: number) =>
+      run("createUploadUrl", key, () => ({
+        url: `https://storage.test/${key}`,
+        headers: [
+          { name: "Content-Type", value: contentType },
+          { name: "x-goog-content-length-range", value: `1,${maxBytes}` },
+        ],
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+      })),
+    createDownloadUrl: (key: string) =>
+      run("createDownloadUrl", key, () => `https://storage.test/${key}?signed`),
+    copy: (from: string, to: string) =>
+      run("copy", from, () => {
+        const bytes = objects.get(from);
+        if (bytes) objects.set(to, bytes);
+
+        return bytes !== undefined;
+      }),
+    inspect: (key: string) =>
+      run("inspect", key, () => ({
+        sizeBytes: read(key).length,
+        firstBytes: read(key).subarray(0, 16),
+      })),
+    download: (key: string) => run("download", key, () => read(key)),
+  } as unknown as ObjectStorage;
+
+  return { objects, calls, failing, hanging, hooks, client };
+}
+
 /**
  * The real application against the test database, with helpers that only ever
  * remove the rows of the accounts they created. The triage worker stays off,
@@ -127,6 +208,7 @@ export function createFakeAi() {
 export function createHarness(
   logger: LoggerService | false = false,
   ai?: AiClient,
+  storage = createFakeStorage(),
 ) {
   const uids: string[] = [];
   let app: INestApplication<App>;
@@ -145,7 +227,9 @@ export function createHarness(
 
     const builder = Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(FIREBASE_JWKS)
-      .useValue(() => Promise.resolve(keys.publicKey));
+      .useValue(() => Promise.resolve(keys.publicKey))
+      .overrideProvider(ObjectStorage)
+      .useValue(storage.client);
     if (ai) builder.overrideProvider(AiClient).useValue(ai);
     const module = await builder.compile();
 
@@ -266,6 +350,7 @@ export function createHarness(
 
   return {
     start,
+    storage,
     cleanUp,
     stop: () => app.close(),
     prisma: () => prisma,
@@ -292,10 +377,14 @@ export function createTriage() {
   const harness = createHarness({ log, error: log, warn: log }, client);
   const { prisma } = harness;
 
-  const worker = () =>
-    new TriageWorker(new TriageQueue(prisma()), client, {
-      listen$: NEVER,
-    } as unknown as HttpAdapterHost);
+  const worker = (apiKey?: string) =>
+    new TriageWorker(
+      new TriageQueue(prisma()),
+      client,
+      harness.get(RequestPhotosService),
+      { listen$: NEVER } as unknown as HttpAdapterHost,
+      aiConfigWith(apiKey),
+    );
 
   return {
     ...harness,
@@ -311,6 +400,7 @@ export function createTriage() {
       home: { tenant: string; unit: string },
       [...next]: (() => Promise<unknown>)[],
       description = "The kitchen tap drips.",
+      change: object = {},
     ) => {
       const marker = randomUUID();
       replies.set(marker, () => {
@@ -319,6 +409,7 @@ export function createTriage() {
         return reply ? reply() : Promise.reject(new Error("No reply"));
       });
       const { id } = await harness.submit(home.tenant, home.unit, {
+        ...change,
         description: `${description} ${marker}`,
       });
 

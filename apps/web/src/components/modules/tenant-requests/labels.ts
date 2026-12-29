@@ -55,3 +55,6 @@ const dateTime = new Intl.DateTimeFormat(undefined, {
 
 export const formatDateTime = (value: string) =>
   dateTime.format(new Date(value));
+
+export const missingPhotosText = (count: number) =>
+  `${count} ${count === 1 ? "photo is" : "photos are"} not part of this request.`;

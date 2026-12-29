@@ -7,6 +7,7 @@ import { ManagedMaintenanceRequestResolver } from "./graphql/resolvers/managed-m
 import { TenantMaintenanceRequestResolver } from "./graphql/resolvers/tenant-maintenance-request.resolver";
 import { QUERY_HANDLERS } from "./queries";
 import { ManagedRequestService } from "./services/managed-request.service";
+import { RequestPhotosService } from "./services/request-photos.service";
 import { TenantRequestService } from "./services/tenant-request.service";
 import { TriageQueue } from "./worker/triage-queue.service";
 import { TriageWorker } from "./worker/triage-worker.service";
@@ -19,6 +20,7 @@ import { TriageWorker } from "./worker/triage-worker.service";
     ManagedMaintenanceRequestResolver,
     TenantRequestService,
     ManagedRequestService,
+    RequestPhotosService,
     TriageQueue,
     TriageWorker,
     ...QUERY_HANDLERS,

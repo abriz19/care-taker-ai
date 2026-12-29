@@ -9,6 +9,7 @@ import { Prisma, RequestStatus, SafetyHazard } from "@prisma/client";
 
 import type { PrismaService } from "@infrastructure/prisma";
 import type { UserAccessService } from "@shared/user";
+import type { RequestPhotosService } from "../../services/request-photos.service";
 import { submissionKey } from "../../services/submission-key";
 import type { TenantRequestService } from "../../services/tenant-request.service";
 import {
@@ -28,10 +29,12 @@ describe("SubmitMaintenanceRequestHandler", () => {
   const create = jest.fn();
   const update = jest.fn();
   const $transaction = jest.fn();
+  const keep = jest.fn();
   const handler = new SubmitMaintenanceRequestHandler(
     { unit: { findFirst: findUnit }, $transaction } as unknown as PrismaService,
     { requireRole } as unknown as UserAccessService,
     { find } as unknown as TenantRequestService,
+    { keep } as unknown as RequestPhotosService,
   );
 
   beforeEach(() => {
@@ -39,6 +42,7 @@ describe("SubmitMaintenanceRequestHandler", () => {
     requireRole.mockResolvedValue("user-1");
     findUnit.mockResolvedValue({ id: "unit-1" });
     find.mockResolvedValueOnce(null).mockResolvedValue(stored);
+    keep.mockResolvedValue({ kept: [], skipped: [] });
     create.mockResolvedValue({
       id: "request-1",
       status: RequestStatus.SUBMITTED,
@@ -54,6 +58,7 @@ describe("SubmitMaintenanceRequestHandler", () => {
     submissionId: "submission-1",
     unitId: "unit-1",
     description: "The kitchen tap drips.",
+    photoUploadIds: [],
     reportedHazards: [],
     visitWindows: [
       {
