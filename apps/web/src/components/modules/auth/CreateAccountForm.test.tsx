@@ -6,6 +6,7 @@ import { CreateAccountForm } from "./CreateAccountForm";
 
 const fake = vi.hoisted(() => ({
   create: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+  onCreated: vi.fn(),
   onEmailInUse: vi.fn(),
 }));
 
@@ -21,6 +22,7 @@ const submit = () => {
     <CreateAccountForm
       email="anna@example.com"
       onEmailChange={() => undefined}
+      onCreated={fake.onCreated}
       onEmailInUse={fake.onEmailInUse}
     />,
   );
@@ -40,7 +42,7 @@ describe("CreateAccountForm", () => {
   afterEach(cleanup);
 
   it("creates the account with the address and password", async () => {
-    fake.create.mockResolvedValue({});
+    fake.create.mockResolvedValue({ user: { uid: "uid-anna" } });
     submit();
 
     await vi.waitFor(() =>
@@ -49,6 +51,9 @@ describe("CreateAccountForm", () => {
         "anna@example.com",
         "secret",
       ),
+    );
+    await vi.waitFor(() =>
+      expect(fake.onCreated).toHaveBeenCalledExactlyOnceWith("uid-anna"),
     );
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -94,7 +99,7 @@ describe("CreateAccountForm", () => {
   });
 
   it("shows the password on request", () => {
-    fake.create.mockResolvedValue({});
+    fake.create.mockResolvedValue({ user: { uid: "uid-anna" } });
     submit();
     fireEvent.click(screen.getByLabelText("Show password"));
 

@@ -1,4 +1,4 @@
-import { ForbiddenException } from "@nestjs/common";
+import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 
 import type { PrismaService } from "@infrastructure/prisma";
@@ -20,6 +20,18 @@ describe("UserAccessService", () => {
     expect(findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { firebaseUid: "uid-1" } }),
     );
+  });
+
+  it("refuses a session that no longer counts before looking at the role", async () => {
+    findUnique.mockResolvedValue({
+      id: "user-1",
+      role: UserRole.PROPERTY_MANAGER,
+      email: "owner@example.test",
+    });
+
+    await expect(
+      service.requireRole(user, UserRole.TENANT),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it.each([

@@ -12,10 +12,13 @@ import { createAccount, type AccountCreation } from "./credentials";
 export function CreateAccountForm({
   email,
   onEmailChange,
+  onCreated,
   onEmailInUse,
 }: {
   email: string;
   onEmailChange: (email: string) => void;
+  /** Called also when the page has already replaced this form. */
+  onCreated: (uid: string) => void;
   onEmailInUse: () => void;
 }) {
   const [result, submit, isPending] = useActionState(
@@ -27,6 +30,7 @@ export function CreateAccountForm({
       );
       // React now resets the form, which unticks the box as well.
       setIsPasswordShown(false);
+      if (creation.status === "created") onCreated(creation.uid);
       if (creation.status === "in-use") onEmailInUse();
 
       return creation;

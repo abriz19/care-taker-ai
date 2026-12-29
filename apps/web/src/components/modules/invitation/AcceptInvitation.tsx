@@ -14,6 +14,7 @@ export function AcceptInvitation({
   email,
   accountRef,
   onAccepted,
+  onUnconfirmed,
 }: {
   token: string;
   uid: string;
@@ -21,12 +22,23 @@ export function AcceptInvitation({
   /** The text that names the account, for the focus. */
   accountRef: RefObject<HTMLParagraphElement | null>;
   onAccepted: () => void;
+  /** Null when the address is known to be confirmed: then the answer is shown. */
+  onUnconfirmed: (() => void) | null;
 }) {
   const [error, accept, isPending] = useActionState(async () => {
-    const message = await acceptInvitation(token, uid);
-    if (!message) onAccepted();
+    const result = await acceptInvitation(token, uid);
+    if (result.status === "accepted") {
+      onAccepted();
 
-    return message;
+      return null;
+    }
+    if (result.status === "unconfirmed" && onUnconfirmed) {
+      onUnconfirmed();
+
+      return null;
+    }
+
+    return result.message;
   }, null);
   const errorRef = useRef<HTMLParagraphElement>(null);
   const account = email ?? "an account without an email address";
