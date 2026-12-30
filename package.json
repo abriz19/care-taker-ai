@@ -26,7 +26,7 @@
     "test:integration": "yarn workspace backend test:integration",
     "format": "prettier --check .",
     "format:fix": "prettier --write .",
-    "check": "yarn format && turbo run typecheck lint test build && yarn prisma:validate",
+    "check": "yarn format && turbo run typecheck lint test && turbo run build && yarn prisma:validate",
     "codegen": "yarn workspace backend schema:generate && yarn workspace @abriz/types codegen",
     "prisma:generate": "yarn workspace backend prisma:generate",
     "prisma:validate": "yarn workspace backend prisma:validate",

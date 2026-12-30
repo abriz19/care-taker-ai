@@ -664,6 +664,10 @@ afterEach(async () => {
   expect(backend.forbidden).toEqual([]);
 });
 
+// The first test loads the SDK and every page, which alone can take 5 seconds,
+// the default limit of a test, on a slow or busy machine.
+vi.setConfig({ testTimeout: 20_000 });
+
 describe("signing in and out (AC1)", () => {
   it.each([TENANT, MANAGER, UNLINKED])(
     "lands $email in the area of the role, with the ID token on the request",

@@ -360,7 +360,7 @@ describe("the manager's decision", () => {
     expect(document.activeElement?.textContent).toBe(
       "Your decision was not saved. This request cannot be reviewed now. The request is loaded again: check it before you decide.",
     );
-    expect(screen.getByText("Ready for dispatch")).toBeTruthy();
+    expect(await screen.findByText("Ready for dispatch")).toBeTruthy();
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 

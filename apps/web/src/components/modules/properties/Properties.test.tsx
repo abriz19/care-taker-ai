@@ -446,7 +446,9 @@ describe("the manager's properties", () => {
       expect(shown.textContent).toContain(
         "An earlier link for this tenant no longer works.",
       );
-      expect(shown.contains(document.activeElement)).toBe(true);
+      await vi.waitFor(() =>
+        expect(shown.contains(document.activeElement)).toBe(true),
+      );
 
       open("Copy link");
       expect(await screen.findByText("The link is copied.")).toBeTruthy();

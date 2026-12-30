@@ -411,7 +411,7 @@ describe("the tenant's request form", () => {
     const guidance = await screen.findByRole("region", {
       name: "Emergency: read this now",
     });
-    expect(document.activeElement).toBe(guidance);
+    await vi.waitFor(() => expect(document.activeElement).toBe(guidance));
     expect(guidance.textContent).toContain("Possible fire");
     expect(screen.getByText("Leave the building now.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Send request" })).toBeNull();
