@@ -35,8 +35,9 @@ describe("TokenVerifier", () => {
     audience = PROJECT_ID,
     expires = "5m",
     key = privateKey,
+    claims = {},
   } = {}) =>
-    new SignJWT({ email: "person@example.test" })
+    new SignJWT({ email: "person@example.test", ...claims })
       .setProtectedHeader({ alg: "RS256" })
       .setSubject("uid-1")
       .setIssuer(`https://securetoken.google.com/${audience}`)
@@ -48,7 +49,30 @@ describe("TokenVerifier", () => {
     await expect(build().verify(await sign())).resolves.toEqual({
       firebaseUid: "uid-1",
       email: "person@example.test",
+      emailVerified: false,
     });
+  });
+
+  it("reads the confirmed address and the time of the sign-in", async () => {
+    const token = await sign({
+      claims: { email_verified: true, auth_time: 1_893_456_000 },
+    });
+
+    await expect(build().verify(token)).resolves.toMatchObject({
+      emailVerified: true,
+      signedInAt: new Date("2030-01-01T00:00:00.000Z"),
+    });
+  });
+
+  it.each([
+    ["missing", {}],
+    ["text", { email_verified: "true", auth_time: "1893456000" }],
+    ["other numbers", { email_verified: 1, auth_time: 1.5 }],
+  ])("does not trust claims that are %s", async (_case, claims) => {
+    const user = await build().verify(await sign({ claims }));
+
+    expect(user.emailVerified).toBe(false);
+    expect(user.signedInAt).toBeUndefined();
   });
 
   it("rejects a token issued for another project", async () => {

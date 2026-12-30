@@ -80,6 +80,47 @@ describe("createApiClient", () => {
     });
   });
 
+  const refused = (extensions: Record<string, unknown>) =>
+    build(
+      () =>
+        Promise.resolve(
+          json({
+            data: null,
+            errors: [{ message: "contactName is too long", extensions }],
+          }),
+        ),
+      null,
+    ).client.request(document, {});
+
+  it("carries the messages per field of a refused request", async () => {
+    const errors = {
+      contactName: ["contactName is too long"],
+      "visitWindows.0.endsAt": ["A visit must end in the future."],
+    };
+
+    await expect(
+      refused({ code: "UNPROCESSABLE_ENTITY", errors }),
+    ).rejects.toMatchObject({ kind: "request", fieldErrors: errors });
+  });
+
+  it.each([undefined, null, "contactName", 3])(
+    "has no field errors when the backend sends %s",
+    async (errors) => {
+      await expect(
+        refused({ code: "UNPROCESSABLE_ENTITY", errors }),
+      ).rejects.toHaveProperty("fieldErrors", {});
+    },
+  );
+
+  it("drops field errors that are not lists of messages", async () => {
+    await expect(
+      refused({
+        code: "UNPROCESSABLE_ENTITY",
+        errors: { a: "text", b: [1], c: ["kept"] },
+      }),
+    ).rejects.toHaveProperty("fieldErrors", { c: ["kept"] });
+  });
+
   it("reports an unreachable server as a network error", async () => {
     const { client } = build(
       () => Promise.reject(new TypeError("fetch failed")),

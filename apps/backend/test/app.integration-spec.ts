@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { INestApplication } from "@nestjs/common";
 import { GraphQLSchemaHost } from "@nestjs/graphql";
 import { Test } from "@nestjs/testing";
+import { UserRole } from "@prisma/client";
 import { buildSchema, lexicographicSortSchema, printSchema } from "graphql";
 import { generateKeyPair, SignJWT, type KeyLike } from "jose";
 import request from "supertest";
@@ -105,6 +106,28 @@ describe("backend", () => {
 
     const me = await graphql("{ me { email } }", bearer);
     expect(me.data).toEqual({ me: { email: "person@example.test" } });
+  });
+
+  it("returns a null role for a newly synced account", async () => {
+    const bearer = await token();
+    await graphql("mutation { syncCurrentUser { id } }", bearer);
+
+    expect(await graphql("{ me { role } }", bearer)).toEqual({
+      data: { me: { role: null } },
+    });
+  });
+
+  it("returns the role the account has in the database", async () => {
+    const bearer = await token();
+    await graphql("mutation { syncCurrentUser { id } }", bearer);
+    await app.get(PrismaService).user.update({
+      where: { firebaseUid: UID },
+      data: { role: UserRole.PROPERTY_MANAGER },
+    });
+
+    expect(await graphql("{ me { role } }", bearer)).toEqual({
+      data: { me: { role: "PROPERTY_MANAGER" } },
+    });
   });
 
   it("answers unknown REST routes in the common error format", async () => {

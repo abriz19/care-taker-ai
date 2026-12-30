@@ -2,9 +2,9 @@ import { CommandBus, QueryBus } from "@nestjs/cqrs";
 import { Mutation, Query, Resolver } from "@nestjs/graphql";
 
 import { CurrentUser, type AuthUser } from "@infrastructure/auth";
+import { UserModel } from "@shared/user";
 import { SyncCurrentUserCommand } from "../../commands";
 import { FindCurrentUserQuery } from "../../queries";
-import { UserModel } from "../object-types/user.model";
 
 @Resolver(() => UserModel)
 export class UserResolver {

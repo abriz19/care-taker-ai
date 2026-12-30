@@ -1,0 +1,208 @@
+/// Declaration order is the manager list's sort order.
+enum RequestStatus {
+  EMERGENCY
+  TRIAGING
+  SUBMITTED
+  NEEDS_INFORMATION
+  READY_FOR_DISPATCH
+
+  @@map("request_status")
+}
+
+/// Declaration order is the sort order.
+enum Urgency {
+  EMERGENCY
+  URGENT
+  ROUTINE
+
+  @@map("urgency")
+}
+
+enum MaintenanceCategory {
+  PLUMBING
+  ELECTRICAL
+  HEATING_COOLING
+  APPLIANCE
+  DOORS_WINDOWS_LOCKS
+  STRUCTURAL
+  PEST_CONTROL
+  GENERAL
+
+  @@map("maintenance_category")
+}
+
+enum SafetyHazard {
+  GAS_LEAK
+  CARBON_MONOXIDE
+  FIRE
+  ELECTRICAL
+  FLOODING
+  SEWAGE
+  STRUCTURAL
+
+  @@map("safety_hazard")
+}
+
+enum TriageConfidence {
+  HIGH
+  MEDIUM
+  LOW
+
+  @@map("triage_confidence")
+}
+
+enum ReviewReason {
+  AI_NOT_CONFIGURED
+  AI_UNAVAILABLE
+  AI_REFUSED
+  AI_INVALID_OUTPUT
+  LOW_CONFIDENCE
+
+  @@map("review_reason")
+}
+
+enum ClarificationKey {
+  WHEN_STARTED
+  WHERE_EXACTLY
+  STILL_HAPPENING
+  GETTING_WORSE
+  WATER_ACTIVE
+  WATER_AMOUNT
+  HEATING_OR_HOT_WATER
+  APPLIANCE_DETAILS
+  ERROR_SHOWN
+  HOW_MANY_AFFECTED
+  HOME_SECURE
+  SMELL_OF_GAS
+  SMOKE_OR_BURNING
+  SPARKS_OR_SHOCK
+  WATER_NEAR_ELECTRICS
+
+  @@map("clarification_key")
+}
+
+enum ActivityType {
+  SUBMITTED
+  PHOTO_SKIPPED
+  SAFETY_CHECKED
+  TRIAGE_STARTED
+  TRIAGE_COMPLETED
+  TRIAGE_FAILED
+  ANSWERED
+  MANAGER_REVIEWED
+
+  @@map("activity_type")
+}
+
+model MaintenanceRequest {
+  id                 String               @id @default(uuid()) @db.Uuid
+  tenantUserId       String               @map("tenant_user_id") @db.Uuid
+  unitId             String               @map("unit_id") @db.Uuid
+  /// Derived from the form's id and the content, so a repeated submit returns the first request.
+  submissionId       String               @map("submission_id") @db.Uuid
+  description        String
+  permissionToEnter  Boolean              @map("permission_to_enter")
+  accessInstructions String?              @map("access_instructions")
+  contactName        String               @map("contact_name")
+  contactPhone       String               @map("contact_phone")
+  contactEmail       String?              @map("contact_email")
+  status             RequestStatus        @default(SUBMITTED)
+  category           MaintenanceCategory?
+  urgency            Urgency?
+  /// Every confirmed hazard: from rules, answers or AI.
+  hazards            SafetyHazard[]
+  /// Ids of the deterministic rules that fired. Not empty: never lowered.
+  safetyRules        String[]             @map("safety_rules")
+  triageRound        Int                  @default(1) @map("triage_round")
+  reviewReason       ReviewReason?        @map("review_reason")
+  createdAt          DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
+  tenantUser         User                 @relation(fields: [tenantUserId], references: [id], onDelete: Restrict)
+  unit               Unit                 @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  photos             MaintenancePhoto[]
+  visitWindows       VisitWindow[]
+  clarifications     Clarification[]
+  triageResults      TriageResult[]
+  activities         ActivityLog[]
+  tasks              ScheduledTask[]
+
+  @@unique([tenantUserId, submissionId])
+  @@index([tenantUserId, createdAt])
+  @@index([unitId, status])
+  @@map("maintenance_requests")
+}
+
+model MaintenancePhoto {
+  id        String             @id @default(uuid()) @db.Uuid
+  requestId String             @map("request_id") @db.Uuid
+  objectKey String             @unique @map("object_key")
+  sizeBytes Int                @map("size_bytes")
+  position  Int
+  createdAt DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  request   MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, position])
+  @@map("maintenance_photos")
+}
+
+model VisitWindow {
+  id        String             @id @default(uuid()) @db.Uuid
+  requestId String             @map("request_id") @db.Uuid
+  startsAt  DateTime           @map("starts_at") @db.Timestamptz(3)
+  endsAt    DateTime           @map("ends_at") @db.Timestamptz(3)
+  request   MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([requestId])
+  @@map("visit_windows")
+}
+
+model Clarification {
+  id         String             @id @default(uuid()) @db.Uuid
+  requestId  String             @map("request_id") @db.Uuid
+  round      Int
+  key        ClarificationKey
+  answer     String?
+  answeredAt DateTime?          @map("answered_at") @db.Timestamptz(3)
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  request    MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, key])
+  @@map("clarifications")
+}
+
+model TriageResult {
+  id             String              @id @default(uuid()) @db.Uuid
+  requestId      String              @map("request_id") @db.Uuid
+  round          Int
+  category       MaintenanceCategory
+  urgency        Urgency
+  hazards        SafetyHazard[]
+  suspectedCause String              @map("suspected_cause")
+  safetyConcerns String[]            @map("safety_concerns")
+  confidence     TriageConfidence
+  questions      ClarificationKey[]
+  model          String
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  request        MaintenanceRequest  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, round])
+  @@map("triage_results")
+}
+
+model ActivityLog {
+  id          String             @id @default(uuid()) @db.Uuid
+  requestId   String             @map("request_id") @db.Uuid
+  type        ActivityType
+  /// Null for the system.
+  actorUserId String?            @map("actor_user_id") @db.Uuid
+  fromStatus  RequestStatus?     @map("from_status")
+  toStatus    RequestStatus?     @map("to_status")
+  /// Backend-made from ids and enums only. Never tenant or AI text.
+  note        String?
+  createdAt   DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  request     MaintenanceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor       User?              @relation(fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
+  @@map("activity_logs")
+}

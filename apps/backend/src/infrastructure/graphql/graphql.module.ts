@@ -22,6 +22,9 @@ export const GraphQLModule = NestGraphQLModule.forRootAsync<ApolloDriverConfig>(
         includeStacktraceInErrorResponses: false,
         hideSchemaDetailsFromClientErrors: isProduction,
         playground: false,
+        // Counted through fragments, so a small query cannot ask for a huge answer.
+        // The introspection query, which production switches off, needs the higher one.
+        maxRecursiveSelections: isProduction ? 100 : 500,
         // Nest's default context has no `res`; the exception filter reads it.
         context: ({ req, res }: { req: Request; res: Response }) => ({
           req,
