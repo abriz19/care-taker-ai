@@ -25,6 +25,12 @@ import { TriageQueue } from "../src/modules/maintenance-request/worker/triage-qu
 import { TriageWorker } from "../src/modules/maintenance-request/worker/triage-worker.service";
 
 const PROJECT_ID = "integration-test";
+/** The claims of Firebase in every token, unless a test asks for others. */
+export const SIGN_IN = {
+  email: "tenant@example.test",
+  email_verified: true,
+  auth_time: Math.floor(Date.now() / 1000),
+};
 export const HOUR = 60 * 60 * 1000;
 
 const UNIT = "unit { id label propertyName propertyAddress }";
@@ -306,8 +312,11 @@ export function createHarness(
     return { manager, tenant, unit };
   };
 
-  const token = (uid: string, change: { expiresAt?: string | number } = {}) =>
-    new SignJWT({})
+  const token = (
+    uid: string,
+    change: { expiresAt?: string | number; claims?: object } = {},
+  ) =>
+    new SignJWT({ ...SIGN_IN, ...change.claims })
       .setProtectedHeader({ alg: "RS256" })
       .setSubject(uid)
       .setIssuer(`https://securetoken.google.com/${PROJECT_ID}`)

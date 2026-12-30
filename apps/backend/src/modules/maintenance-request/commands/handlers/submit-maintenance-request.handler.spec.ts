@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { Prisma, RequestStatus, SafetyHazard } from "@prisma/client";
@@ -147,16 +148,22 @@ describe("SubmitMaintenanceRequestHandler", () => {
     });
   });
 
-  it("answers a missing role before anything else, without a log line", async () => {
-    const log = jest.spyOn(Logger.prototype, "error").mockImplementation();
-    requireRole.mockRejectedValue(new ForbiddenException());
+  it.each([
+    ["a missing role", new ForbiddenException()],
+    ["a session that no longer counts", new UnauthorizedException()],
+  ])(
+    "answers %s before anything else, without a log line",
+    async (_, refusal) => {
+      const log = jest.spyOn(Logger.prototype, "error").mockImplementation();
+      requireRole.mockRejectedValue(refusal);
 
-    await expect(
-      submit({ description: "Fire", visitWindows: [] }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(findUnit).not.toHaveBeenCalled();
-    expect(log).not.toHaveBeenCalled();
-  });
+      await expect(
+        submit({ description: "Fire", visitWindows: [] }),
+      ).rejects.toBe(refusal);
+      expect(findUnit).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses a unit the tenant does not rent now, also for a repeated submit", async () => {
     const log = jest.spyOn(Logger.prototype, "error").mockImplementation();

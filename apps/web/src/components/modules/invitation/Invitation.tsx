@@ -5,9 +5,9 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NOT_SET_UP } from "~/components/modules/auth/credentials";
 import { useSession } from "~/components/modules/auth/use-session";
 import { LoadingPage } from "~/components/ui/LoadingPage";
-import { AcceptInvitation } from "./AcceptInvitation";
 import { AccountForms } from "./AccountForms";
 import { openPage } from "./open-page";
+import { SignedIn } from "./SignedIn";
 import {
   removeTokenFromAddress,
   useInvitationToken,
@@ -26,6 +26,7 @@ export function Invitation() {
   const token = useInvitationToken();
   const session = useSession();
   const [isAccepted, setIsAccepted] = useState(false);
+  const [createdUid, setCreatedUid] = useState<string | null>(null);
 
   // The forms had the focus, so the card that takes their place gets it.
   const accountRef = useRef<HTMLParagraphElement>(null);
@@ -72,15 +73,15 @@ export function Invitation() {
             Your property manager invites you to report problems in your home on
             this website. You need an account for it.
           </p>
-          <AccountForms />
+          <AccountForms onCreated={setCreatedUid} />
         </Page>
       );
     case "signed-in":
       return (
         <Page title="Your invitation">
-          <AcceptInvitation
-            // Another account or another link starts without the old message.
-            key={`${session.uid} ${token}`}
+          <SignedIn
+            key={session.uid}
+            isNewAccount={session.uid === createdUid}
             token={token}
             uid={session.uid}
             email={session.email}

@@ -6,6 +6,10 @@ import {
   SyncCurrentUserDocument,
 } from "@abriz/types";
 
+import {
+  ACCOUNT_CHANGED,
+  KEEPS_HAPPENING,
+} from "~/components/modules/auth/credentials";
 import { env } from "~/env";
 import { getFirebaseAuth } from "~/libs/firebase";
 
@@ -18,27 +22,30 @@ const answerSchema = z.object({
   }),
 });
 
-/** The backend has decided: the same account gets the same answer again. */
-function isRefusal(cause: unknown): boolean {
-  const code =
-    answerSchema.safeParse(cause).data?.response.errors[0]?.extensions.code;
+const codeOf = (cause: unknown) =>
+  answerSchema.safeParse(cause).data?.response.errors[0]?.extensions.code;
 
-  return code === "NOT_FOUND" || code === "CONFLICT";
-}
+export type Acceptance =
+  | { status: "accepted" }
+  /** The backend wants the email address of the account confirmed first. */
+  | { status: "unconfirmed"; message: string }
+  | { status: "failed"; message: string };
+
+const failed = (message: string): Acceptance => ({ status: "failed", message });
 
 /**
- * Links the invitation to the account with this uid, and to no other. Returns
- * the message to show, or null when it worked. A repeat is safe.
+ * Links the invitation to the account with this uid, and to no other. A repeat
+ * is safe.
  *
  * Only the message gets out: the error quotes the request, with the token.
  */
 export async function acceptInvitation(
   token: string,
   uid: string,
-): Promise<string | null> {
+): Promise<Acceptance> {
   const user = getFirebaseAuth()?.currentUser;
   if (user?.uid !== uid) {
-    return "Another account is signed in now. Reload the page and check the account.";
+    return failed(ACCOUNT_CHANGED);
   }
 
   // Not the app's client, which signs each request as whoever is signed in
@@ -54,24 +61,37 @@ export async function acceptInvitation(
   });
 
   try {
+    // The address can have been confirmed after this token was issued.
+    const { claims } = await user.getIdTokenResult();
+    if (!claims.email_verified) await user.getIdToken(true);
+
     // First, because an account that the backend does not know is refused.
     await client.request(SyncCurrentUserDocument, {});
     await client.request(AcceptInvitationDocument, { token });
 
-    return null;
+    return { status: "accepted" };
   } catch (error) {
     const { kind, message, cause } = toApiError(error);
 
     if (kind === "unauthorized") {
-      return "Your sign-in is no longer valid. Choose “Use another account” and sign in again.";
+      return failed(
+        `Your sign-in is no longer valid. Choose “Use another account” and sign in again. ${KEEPS_HAPPENING}`,
+      );
     }
-    if (isRefusal(cause)) return message;
+    const code = codeOf(cause);
+    if (code === "FORBIDDEN") return { status: "unconfirmed", message };
+    // The backend has decided: this account gets the same answer again.
+    if (code === "NOT_FOUND" || code === "CONFLICT") return failed(message);
 
     if (giveUp.signal.aborted) {
-      return "The server did not answer in time. Your home may already be linked to this account, so accept again with this account before you use another one.";
+      return failed(
+        "The server did not answer in time. Your home may already be linked to this account, so accept again with this account before you use another one.",
+      );
     }
 
-    return `${message} Your invitation is not lost: accept it again on this page.`;
+    return failed(
+      `${message} Your invitation is not lost: accept it again on this page.`,
+    );
   } finally {
     clearTimeout(timer);
   }

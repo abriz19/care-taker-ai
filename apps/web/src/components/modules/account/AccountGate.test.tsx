@@ -1,7 +1,9 @@
+import type { ReactNode } from "react";
 import {
   onlineManager,
   QueryClient,
   QueryClientProvider,
+  useQuery,
 } from "@tanstack/react-query";
 import {
   act,
@@ -12,7 +14,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "@abriz/shared";
 import type { UserRole } from "@abriz/types";
 
 type User = { uid: string; email: string | null } | null;
@@ -47,21 +48,25 @@ vi.mock("firebase/auth", () => ({
 const ANNA = { uid: "uid-anna", email: "anna@example.com" };
 const BEN = { uid: "uid-ben", email: "ben@example.com" };
 
+const KEEPS_HAPPENING =
+  "If this keeps happening, contact your property manager or whoever set up your account.";
+
 const answer = (role: UserRole | null) => ({
   syncCurrentUser: { id: "user-1", role },
 });
 
 /** Fresh modules, because the session is module state: one per page load. */
-const renderGate = async (role?: UserRole) => {
+const renderGate = async (
+  role?: UserRole,
+  children: ReactNode = <p>Private</p>,
+) => {
   const { AccountGate } = await import("./AccountGate");
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const gate = () => (
     <QueryClientProvider client={queryClient}>
-      <AccountGate role={role}>
-        <p>Private</p>
-      </AccountGate>
+      <AccountGate role={role}>{children}</AccountGate>
     </QueryClientProvider>
   );
   const { unmount } = render(gate());
@@ -72,6 +77,16 @@ const renderGate = async (role?: UserRole) => {
       render(gate());
     },
   };
+};
+
+/** From the same fresh modules as the gate, which compares the class. */
+const failure = async (
+  kind: "network" | "unauthorized" | "request" | "server",
+  message: string,
+) => {
+  const { ApiError } = await import("@abriz/shared");
+
+  return new ApiError(kind, message);
 };
 
 const emit = (user: User) => act(() => fake.emit(user));
@@ -218,7 +233,7 @@ describe("AccountGate", () => {
 
   it("shows a failed call and keeps the person signed in", async () => {
     fake.request.mockRejectedValue(
-      new ApiError("network", "Could not reach the server."),
+      await failure("network", "Could not reach the server."),
     );
     await renderGate("TENANT");
     emit(ANNA);
@@ -231,10 +246,109 @@ describe("AccountGate", () => {
     expect(fake.replace).not.toHaveBeenCalled();
   });
 
+  it("asks to sign in again when the session is refused, and only that", async () => {
+    fake.request.mockRejectedValue(
+      await failure("unauthorized", "Sign in to continue."),
+    );
+    await renderGate("TENANT");
+    emit(ANNA);
+
+    expect(
+      await screen.findByRole("heading", { name: "Please sign in again" }),
+    ).toBeTruthy();
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Your sign-in is no longer valid.");
+    expect(alert.textContent).toContain(KEEPS_HAPPENING);
+    expect(document.activeElement).toBe(alert);
+    expect(screen.queryByText("Private")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(fake.request).toHaveBeenCalledOnce();
+    expect(fake.signOut).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    await vi.waitFor(() => expect(fake.signOut).toHaveBeenCalledOnce());
+    emit(null);
+    expect(fake.replace).toHaveBeenCalledWith("/sign-in");
+  });
+
+  it.each([
+    ["unauthorized", true],
+    ["network", false],
+    ["request", false],
+  ] as const)(
+    "keeps an open page when a later check fails as %s, with a notice: %s",
+    async (kind, hasNotice) => {
+      const check = vi.fn<() => Promise<string>>();
+      check.mockResolvedValue("fine");
+      function Page() {
+        const { data, error, refetch } = useQuery({
+          queryKey: ["regular-check"],
+          queryFn: check,
+        });
+
+        return (
+          <>
+            <input aria-label="Typed" />
+            <button onClick={() => void refetch()}>Check</button>
+            <output>
+              {data} {error?.message}
+            </output>
+          </>
+        );
+      }
+      fake.request.mockResolvedValue(answer("TENANT"));
+      await renderGate("TENANT", <Page />);
+      emit(ANNA);
+      const typed = await screen.findByLabelText<HTMLInputElement>("Typed");
+      fireEvent.change(typed, { target: { value: "a report" } });
+      typed.focus();
+      await screen.findByText("fine");
+      check.mockRejectedValue(await failure(kind, "Refused."));
+      fireEvent.click(screen.getByRole("button", { name: "Check" }));
+      await screen.findByText("fine Refused.");
+
+      expect(
+        screen.queryByText("Your sign-in is no longer valid.") !== null,
+      ).toBe(hasNotice);
+      expect(screen.getByLabelText<HTMLInputElement>("Typed").value).toBe(
+        "a report",
+      );
+      expect(document.activeElement).toBe(typed);
+      expect(fake.request).toHaveBeenCalledOnce();
+      expect(fake.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps the notice while a page without data tries again", async () => {
+    const check = vi.fn<() => Promise<string>>();
+    check.mockRejectedValue(await failure("unauthorized", "Refused."));
+    function Page() {
+      const { fetchStatus, refetch } = useQuery({
+        queryKey: ["regular-check"],
+        queryFn: check,
+      });
+
+      return (
+        <button onClick={() => void refetch()}>Check {fetchStatus}</button>
+      );
+    }
+    fake.request.mockResolvedValue(answer("TENANT"));
+    await renderGate("TENANT", <Page />);
+    emit(ANNA);
+    const again = await screen.findByRole("button", { name: "Sign in again" });
+    expect(screen.getByRole("alert").textContent).toContain(KEEPS_HAPPENING);
+    again.focus();
+    check.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(await screen.findByRole("button", { name: "Check idle" }));
+    await screen.findByRole("button", { name: "Check fetching" });
+
+    expect(document.activeElement).toBe(again);
+  });
+
   it("shows the failure instead of waiting when offline", async () => {
     onlineManager.setOnline(false);
     fake.request.mockRejectedValue(
-      new ApiError("network", "Could not reach the server."),
+      await failure("network", "Could not reach the server."),
     );
     await renderGate("TENANT");
     emit(ANNA);
@@ -245,7 +359,7 @@ describe("AccountGate", () => {
   });
 
   it("loads the account when a retry succeeds", async () => {
-    fake.request.mockRejectedValueOnce(new ApiError("server", "Failed."));
+    fake.request.mockRejectedValueOnce(await failure("server", "Failed."));
     fake.request.mockResolvedValue(answer("TENANT"));
     await renderGate("TENANT");
     emit(ANNA);

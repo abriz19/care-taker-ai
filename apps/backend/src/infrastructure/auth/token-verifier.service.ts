@@ -43,6 +43,11 @@ export class TokenVerifier {
       return {
         firebaseUid: payload.sub,
         ...(typeof payload.email === "string" && { email: payload.email }),
+        emailVerified: payload.email_verified === true,
+        // In whole seconds, like every time in a token.
+        ...(Number.isSafeInteger(payload.auth_time) && {
+          signedInAt: new Date(Number(payload.auth_time) * 1000),
+        }),
       };
     } catch (error) {
       if (

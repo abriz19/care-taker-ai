@@ -15,6 +15,7 @@ import {
   MY_REQUEST,
   MY_REQUESTS,
   MY_UNITS,
+  SIGN_IN,
   SUBMIT,
   type GraphqlBody,
 } from "./maintenance-request.fixtures";
@@ -82,7 +83,7 @@ interface InvitationResult {
 const PROPERTY_INPUT = { name: "New House", address: "2 New Street" };
 const TENANT_INPUT = {
   name: "Zz-Tenant Example",
-  email: "zz-invited@example.test",
+  email: SIGN_IN.email,
   phone: "+1 555 010 0188",
 };
 
@@ -523,16 +524,19 @@ describe("properties, tenants and invitations", () => {
 
     it("keeps the link and the access when the details change", async () => {
       const { tenantId, token } = await invited();
-      const input = { name: "New Name", email: "new@example.test" };
+      const input = { name: "New Name", email: SIGN_IN.email };
       await expect(
         read(manager, UPDATE_TENANT, { id: tenantId, input }),
       ).resolves.toMatchObject({ access: "INVITED" });
       const person = await createUser(null);
       await accept(person, token);
 
+      // The address decides who may accept, not who has access already.
+      const moved = { ...input, email: "new@example.test" };
       await expect(
-        read(manager, UPDATE_TENANT, { id: tenantId, input }),
+        read(manager, UPDATE_TENANT, { id: tenantId, input: moved }),
       ).resolves.toMatchObject({ access: "ACTIVE" });
+      expect((await accept(person, token)).errors).toBeUndefined();
       await expect(unitsOf(person)).resolves.toEqual([unit]);
     });
 

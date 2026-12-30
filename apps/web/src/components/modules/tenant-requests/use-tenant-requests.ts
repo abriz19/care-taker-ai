@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
-import { ApiError } from "@abriz/shared";
+import { ApiError, toApiError } from "@abriz/shared";
 import {
   AnswerClarificationsDocument,
   MyMaintenanceRequestDocument,
@@ -227,6 +227,8 @@ export function useMyRequest(id: string) {
     ...detail,
     request,
     status: newer?.status ?? request?.status,
-    isStatusStale: poll.isError,
+    // A refused sign-in has its own notice, and trying again does not help.
+    isStatusStale:
+      poll.isError && toApiError(poll.error).kind !== "unauthorized",
   };
 }

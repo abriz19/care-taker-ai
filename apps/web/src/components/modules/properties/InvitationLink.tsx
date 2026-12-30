@@ -52,7 +52,10 @@ export function InvitationLink({
         Send this link to {tenantName} and to nobody else
       </p>
       <ul className="list-disc space-y-1 pl-5 text-sm">
-        <li>Whoever opens it first and accepts gets access to this home.</li>
+        <li>
+          It can be accepted only with an account for the email address that you
+          entered for this tenant.
+        </li>
         <li>It works once, until {formatDateTime(expiresAt)}.</li>
         <li>An earlier link for this tenant no longer works.</li>
         <li>

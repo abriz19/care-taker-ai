@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
@@ -82,6 +83,7 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
     } catch (error) {
       // Ordinary answers: no access, or input the tenant can correct.
       if (
+        error instanceof UnauthorizedException ||
         error instanceof ForbiddenException ||
         error instanceof UnprocessableEntityException ||
         (error instanceof NotFoundException && !hasAccess)
