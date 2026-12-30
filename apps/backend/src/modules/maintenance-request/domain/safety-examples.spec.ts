@@ -998,13 +998,17 @@ describe("safety examples: no danger", () => {
 });
 
 describe("safety examples: speed", () => {
-  /** The fastest of a few runs, so that a busy machine does not fail the test. */
+  /**
+   * Processor time of the fastest of a few runs. Clock time would include the
+   * wait for a free core, which is most of it on a busy machine such as CI.
+   */
   const milliseconds = (run: () => void): number =>
     Math.min(
       ...Array.from({ length: 5 }, () => {
-        const started = performance.now();
+        const started = process.cpuUsage();
         run();
-        return performance.now() - started;
+        const { user, system } = process.cpuUsage(started);
+        return (user + system) / 1000;
       }),
     );
 
