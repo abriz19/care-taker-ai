@@ -9,6 +9,7 @@ export interface SubmitMaintenanceRequestPayload {
   submissionId: string;
   unitId: string;
   description: string;
+  photoUploadIds: string[];
   reportedHazards: SafetyHazard[];
   visitWindows: VisitWindow[];
   permissionToEnter: boolean;

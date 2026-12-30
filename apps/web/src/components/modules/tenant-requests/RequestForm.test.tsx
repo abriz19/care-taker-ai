@@ -53,6 +53,7 @@ const stored: TenantRequestFieldsFragment = {
   status: "SUBMITTED",
   unit: HOME,
   description: "The tap drips.",
+  photos: [],
   visitWindows: [],
   permissionToEnter: false,
   contactName: "Test Tenant",
@@ -241,6 +242,7 @@ describe("the tenant's request form", () => {
       ) as unknown,
       unitId: "unit-1",
       description: "Drips since\tMonday.\n",
+      photoUploadIds: [],
       reportedHazards: [],
       visitWindows: [
         {
@@ -267,6 +269,7 @@ describe("the tenant's request form", () => {
 
     expect(await nthInput(0)).toMatchObject({
       reportedHazards: ["FIRE"],
+      photoUploadIds: [],
       visitWindows: [],
     });
   });
@@ -1452,6 +1455,22 @@ describe("the tenant's request form", () => {
     expect(screen.getByText("Leave the building now.")).toBeTruthy();
     // Sent now, and the page says nothing else.
     expect(summaryBox()?.textContent).toContain(UNCHANGED);
+    expect(screen.queryByText(/has not been sent/)).toBeNull();
+    expect(screen.getByText(/a report you sent before/)).toBeTruthy();
+  });
+
+  it("no longer says that nothing was sent once Send was pressed", async () => {
+    const { answer } = await leaveWhileSending();
+    await renderForm([offline]);
+    type("What is the problem?", "The window is stuck.");
+    await answer(emergency);
+    expect(screen.getByText(/has not been sent/)).toBeTruthy();
+    fireEvent.click(box("None of these"));
+    type("Visit 1: from", "2030-01-02T09:00");
+    type("Visit 1: until", "2030-01-02T11:00");
+    send();
+
+    expect((await summary()).textContent).toContain(UNCONFIRMED);
     expect(screen.queryByText(/has not been sent/)).toBeNull();
     expect(screen.getByText(/a report you sent before/)).toBeTruthy();
   });

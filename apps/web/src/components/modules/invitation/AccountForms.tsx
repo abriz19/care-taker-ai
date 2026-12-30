@@ -10,7 +10,11 @@ import { Button } from "~/components/ui/Button";
 type Mode = "create" | "sign-in" | "in-use" | "reset";
 
 /** Create an account or sign in. The invitation stays in the address meanwhile. */
-export function AccountForms() {
+export function AccountForms({
+  onCreated,
+}: {
+  onCreated: (uid: string) => void;
+}) {
   const [mode, setMode] = useState<Mode>("create");
   const [email, setEmail] = useState("");
 
@@ -38,6 +42,7 @@ export function AccountForms() {
         <CreateAccountForm
           email={email}
           onEmailChange={setEmail}
+          onCreated={onCreated}
           onEmailInUse={() => setMode("in-use")}
         />
         <Button onClick={() => setMode("sign-in")}>
@@ -53,7 +58,8 @@ export function AccountForms() {
       {mode === "in-use" && (
         <p role="alert">
           There already is an account with this email address. Sign in with its
-          password. If you have just created it, use the password you chose.
+          password. If you have just created it, use the password you chose. If
+          you do not know its password, choose “Forgot password”.
         </p>
       )}
       <SignInForm

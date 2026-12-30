@@ -85,6 +85,8 @@ interface Person {
   password: string;
   role: UserRole | null;
   homes: Home[];
+  /** Has confirmed the email address. Tokens keep what was true at their issue. */
+  isConfirmed: boolean;
 }
 
 const FLAT_1: Home = {
@@ -101,6 +103,7 @@ const person = (name: string, role: UserRole | null): Person => ({
   password: `${name}-password`,
   role,
   homes: role === "TENANT" ? [FLAT_1] : [],
+  isConfirmed: true,
 });
 
 const TENANT = person("tenant", "TENANT");
@@ -125,6 +128,8 @@ const NO_LONGER_VALID =
   "This invitation link is no longer valid. Ask your property manager for a new one.";
 const MANAGER_ACCOUNT =
   "This is a property manager account. Use another account to accept the invitation.";
+const OTHER_ADDRESS =
+  "This invitation was made for another email address. Sign in with that one, or ask your property manager to correct it.";
 const TECHNICAL =
   /firebase|auth\/|googleapis|INVALID_|EMAIL_|_NOT_|TOO_MANY|USER_|API key|referer|TypeError|fetch/i;
 
@@ -132,6 +137,13 @@ interface Call {
   url: string;
   body: string;
   authorization: string | null;
+}
+
+interface Invitation {
+  home: Home;
+  acceptedBy: string | null;
+  /** The address of the tenant record, when a test cares about it. */
+  email?: string;
 }
 
 interface Backend {
@@ -149,7 +161,7 @@ interface Backend {
   /** Accounts that a test creates, or changes by accepting an invitation. */
   registered: Person[];
   /** Links by token, each with its home and who used it. */
-  invitations: Map<string, { home: Home; acceptedBy: string | null }>;
+  invitations: Map<string, Invitation>;
 }
 
 let backend: Backend;
@@ -195,6 +207,7 @@ function issueToken(who: Person): string {
     sub: who.uid,
     user_id: who.uid,
     email: who.email,
+    email_verified: who.isConfirmed,
     aud: "test-project",
     iat: now,
     auth_time: now,
@@ -235,8 +248,26 @@ const apiError = (code: string, statusCode: number, message: string) =>
     errors: [{ message, extensions: { code, statusCode } }],
   });
 
-/** As the backend: works once, repeats for the same account, no managers. */
-function acceptInvitation(who: Person, body: string): Response {
+const isConfirmedIn = (idToken: string) => {
+  const payload = atob(
+    (idToken.split(".")[1] ?? "").replaceAll("-", "+").replaceAll("_", "/"),
+  );
+
+  return (JSON.parse(payload) as { email_verified: boolean }).email_verified;
+};
+
+/**
+ * As the backend: only a session with a confirmed address, works once, repeats
+ * for the same account, no managers, only the address of the tenant record.
+ */
+function acceptInvitation(
+  who: Person,
+  body: string,
+  idToken: string,
+): Response {
+  if (!isConfirmedIn(idToken)) {
+    return apiError("FORBIDDEN", 403, "Confirm your email address first.");
+  }
   const { variables } = JSON.parse(body) as { variables: { token: string } };
   const invitation = backend.invitations.get(variables.token);
   if (who.role === "PROPERTY_MANAGER") {
@@ -244,6 +275,9 @@ function acceptInvitation(who: Person, body: string): Response {
   }
   if (!invitation || ![null, who.uid].includes(invitation.acceptedBy)) {
     return apiError("NOT_FOUND", 404, NO_LONGER_VALID);
+  }
+  if (invitation.email && invitation.email !== who.email) {
+    return apiError("CONFLICT", 409, OTHER_ADDRESS);
   }
   if (!invitation.acceptedBy) who.homes = [...who.homes, invitation.home];
   invitation.acceptedBy = who.uid;
@@ -328,7 +362,11 @@ function identity(action: string, body: string): Response {
       return refuse("WEAK_PASSWORD : Password should be at least 6 characters");
     }
     const name = request.email?.split("@")[0] ?? "";
-    const created = { ...person(name, null), password: request.password ?? "" };
+    const created = {
+      ...person(name, null),
+      password: request.password ?? "",
+      isConfirmed: false,
+    };
     backend.registered.push(created);
 
     return json({
@@ -338,6 +376,11 @@ function identity(action: string, body: string): Response {
       refreshToken: `refresh-${created.uid}`,
       expiresIn: "3600",
     });
+  }
+  if (action === "sendOobCode" && request.requestType === "VERIFY_EMAIL") {
+    const who = backend.tokens.get(request.idToken ?? "");
+
+    return who ? json({ email: who.email }) : refuse("INVALID_ID_TOKEN");
   }
   if (action === "sendOobCode") {
     if (!byEmail && !backend.enumerationProtection) {
@@ -355,7 +398,7 @@ function identity(action: string, body: string): Response {
         {
           localId: who.uid,
           email: who.email,
-          emailVerified: false,
+          emailVerified: who.isConfirmed,
           providerUserInfo: [{ providerId: "password", rawId: who.email }],
           createdAt: "1767225600000",
           lastLoginAt: "1767225600000",
@@ -394,7 +437,8 @@ async function fakeFetch(
     });
   }
   if (url === API_URL) {
-    const who = backend.tokens.get(authorization?.replace("Bearer ", "") ?? "");
+    const idToken = authorization?.replace("Bearer ", "") ?? "";
+    const who = backend.tokens.get(idToken);
     if (!who) {
       return json({
         data: null,
@@ -409,7 +453,7 @@ async function fakeFetch(
     const special = backend.api?.(who, body) ?? areaData(who, body);
     if (special) return special;
     if (operationOf(body) === "AcceptInvitation") {
-      return acceptInvitation(who, body);
+      return acceptInvitation(who, body, idToken);
     }
 
     return json({
@@ -1120,6 +1164,20 @@ describe("an invitation link", () => {
     type("Password", password);
     click("Create account");
   };
+  const CONFIRMED = "I have confirmed it";
+  /** As the link in the email does, in whatever browser it is opened. */
+  const confirmAddress = () => {
+    const account = backend.registered.find(({ uid }) => uid === NEW.uid);
+    if (!account) throw new Error("No such account");
+    account.isConfirmed = true;
+  };
+  const createConfirmedAccount = async () => {
+    await createAccount();
+    await screen.findByRole("button", { name: CONFIRMED });
+    confirmAddress();
+    click(CONFIRMED);
+    await acceptButton(NEW);
+  };
   const acceptButton = (who: Person) =>
     screen.findByRole("button", { name: `Accept as ${who.email}` });
   const accept = async (who: Person) =>
@@ -1162,7 +1220,7 @@ describe("an invitation link", () => {
 
   it("takes a new tenant from the link to a request for the right home", async () => {
     await openInvitation();
-    await createAccount();
+    await createConfirmedAccount();
     await accept(NEW);
     await heading(TENANT_AREA);
 
@@ -1230,6 +1288,9 @@ describe("an invitation link", () => {
     await screen.findByText(/There already is an account/);
     type("Password", NEW.password);
     click("Sign in");
+    await screen.findByRole("button", { name: CONFIRMED });
+    confirmAddress();
+    click(CONFIRMED);
     await accept(NEW);
     await heading(TENANT_AREA);
 
@@ -1256,7 +1317,7 @@ describe("an invitation link", () => {
     "keeps link and account when %s %s, and works the second time",
     async (operation, _case, respond) => {
       await openInvitation();
-      await createAccount();
+      await createConfirmedAccount();
       await acceptButton(NEW);
       backend.api = (_who, body) =>
         operationOf(body) === operation ? respond() : null;
@@ -1277,11 +1338,11 @@ describe("an invitation link", () => {
 
   it("works again when the answer to a successful accept got lost", async () => {
     await openInvitation();
-    await createAccount();
+    await createConfirmedAccount();
     await acceptButton(NEW);
     backend.api = (who, body) => {
       if (operationOf(body) !== "AcceptInvitation") return null;
-      acceptInvitation(who, body);
+      acceptInvitation(who, body, issueToken(who));
 
       return offline();
     };
@@ -1298,7 +1359,7 @@ describe("an invitation link", () => {
     "stops waiting when %s is never answered, and sends nothing afterwards",
     async (operation) => {
       await openInvitation();
-      await createAccount();
+      await createConfirmedAccount();
       const button = await acceptButton(NEW);
       // As the browser's fetch: silent until it is aborted.
       vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) =>
@@ -1334,14 +1395,14 @@ describe("an invitation link", () => {
 
   it("tells who is no longer signed in to sign in again", async () => {
     await openInvitation();
-    await createAccount();
+    await createConfirmedAccount();
     await acceptButton(NEW);
     backend.api = () =>
       Promise.resolve(apiError("UNAUTHORIZED", 401, "Sign in to continue."));
     await accept(NEW);
 
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "Your sign-in is no longer valid. Choose “Use another account” and sign in again.",
+      "Your sign-in is no longer valid. Choose “Use another account” and sign in again. If this keeps happening, contact your property manager or whoever set up your account.",
     );
     expect(window.location.hash).toBe(`#${TOKEN}`);
   });
@@ -1351,7 +1412,7 @@ describe("an invitation link", () => {
 
   it("tells about the step that is left after creating an account", async () => {
     await openInvitation();
-    await createAccount();
+    await createConfirmedAccount();
     await acceptButton(NEW);
 
     await waitFor(() => expect(document.activeElement).toBe(accountText()));
@@ -1392,7 +1453,7 @@ describe("an invitation link", () => {
     await acceptButton(UNLINKED);
     backend.calls = [];
     click("Use another account");
-    await createAccount();
+    await createConfirmedAccount();
     await accept(NEW);
     await heading(TENANT_AREA);
 
@@ -1412,9 +1473,11 @@ describe("an invitation link", () => {
       await import("~/components/modules/invitation/accept-invitation");
 
     // The click can come before the page shows that the account has changed.
-    await expect(acceptAs(TOKEN, NEW.uid)).resolves.toBe(
-      "Another account is signed in now. Reload the page and check the account.",
-    );
+    await expect(acceptAs(TOKEN, NEW.uid)).resolves.toEqual({
+      status: "failed",
+      message:
+        "Another account is signed in now. Reload the page and check the account.",
+    });
     expect(apiCalls()).toEqual([]);
   });
 
@@ -1458,7 +1521,7 @@ describe("an invitation link", () => {
   it("shows the server's answer for a link that no longer works", async () => {
     backend.invitations.clear();
     await openInvitation();
-    await createAccount();
+    await createConfirmedAccount();
     await accept(NEW);
 
     expect((await screen.findByRole("alert")).textContent).toBe(
@@ -1495,7 +1558,7 @@ describe("an invitation link", () => {
 
   it("sends one request however often the button is used", async () => {
     await openInvitation();
-    await createAccount();
+    await createConfirmedAccount();
     const button = await acceptButton(NEW);
     fireEvent.click(button);
     fireEvent.click(button);
@@ -1519,7 +1582,7 @@ describe("an invitation link", () => {
 
   it("reads a link to which a messenger added something", async () => {
     await openInvitation(`#${TOKEN}&utm_source=mail`);
-    await createAccount();
+    await createConfirmedAccount();
     await accept(NEW);
 
     await heading(TENANT_AREA);
@@ -1541,5 +1604,386 @@ describe("an invitation link", () => {
       robots: { index: false, follow: false },
       referrer: "no-referrer",
     });
+  });
+
+  describe("with an address that is not confirmed", () => {
+    const CONFIRM_TEXT = /has to be confirmed before you can accept/;
+    const NOT_YET = /is not confirmed yet/;
+    const ON_ITS_WAY = /An email with a link is on its way/;
+    const MINUTE = /one minute after the last one/;
+
+    const STRANGER = { ...NEW, isConfirmed: false };
+    const emails = () =>
+      backend.calls.filter(({ body }) => body.includes("VERIFY_EMAIL"));
+    const signInHere = async (who: Person) => {
+      await openInvitation();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "I already have an account",
+        }),
+      );
+      await signInAs(who);
+      await screen.findByRole("button", { name: CONFIRMED });
+    };
+    const noAccept = () =>
+      expect(screen.queryByRole("button", { name: /^Accept/ })).toBeNull();
+    const expectAcceptWithFocus = async () => {
+      await acceptButton(NEW);
+      await waitFor(() => expect(document.activeElement).toBe(accountText()));
+    };
+    const comeBack = () => fireEvent(window, new Event("focus"));
+
+    it("sends one email after creating the account, with nothing about the link", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+
+      const text_ = screen.getByText(CONFIRM_TEXT);
+      expect(text_.textContent).toContain(NEW.email);
+      expect(document.activeElement).toBe(text_);
+      noAccept();
+      expect(emails()).toHaveLength(1);
+      expect(
+        Object.keys(JSON.parse(emails()[0]?.body ?? "{}") as object).filter(
+          (key) => key !== "clientType",
+        ),
+      ).toEqual(["requestType", "idToken"]);
+      expect(apiCalls()).toEqual([]);
+    });
+
+    it("explains the way back, and that the link is checked afterwards", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+
+      expect(text()).toContain("come back to this tab");
+      expect(text()).toContain("on another device");
+      expect(text()).toContain("spam folder");
+      expect(text()).toMatch(/has expired.*new link/);
+      expect(text()).toContain(
+        "If you get such an email without asking for it on this page, do not click the link.",
+      );
+    });
+
+    it("sends no email by itself to who signs in, only when asked", async () => {
+      register(STRANGER);
+      await signInHere(NEW);
+      expect(emails()).toEqual([]);
+      click("Send the email");
+
+      await screen.findByText(ON_ITS_WAY);
+      expect(emails()).toHaveLength(1);
+    });
+
+    it("says calmly that the address is not confirmed yet", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+      click(CONFIRMED);
+
+      expect((await screen.findByText(NOT_YET)).closest("[role=status]")).toBe(
+        screen.getByRole("status"),
+      );
+      expect(screen.queryByRole("alert")).toBeNull();
+      noAccept();
+    });
+
+    it("offers to accept once confirmed, with a new token and no accepting by itself", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+      confirmAddress();
+      click(CONFIRMED);
+      await expectAcceptWithFocus();
+
+      expect(apiCalls()).toEqual([]);
+      // Asked for before the button to accept is there.
+      expect(
+        backend.calls.filter(({ url }) => url.startsWith(TOKEN_URL)),
+      ).toHaveLength(1);
+      await accept(NEW);
+      await heading(TENANT_AREA);
+      expect(emails()).toHaveLength(1);
+    });
+
+    it("notices the confirmation when the person comes back to the tab", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+      comeBack();
+      await waitFor(() => expect(identityCalls("lookup")).toHaveLength(2));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      // Nobody asked, so nothing is said.
+      expect(screen.queryByText(NOT_YET)).toBeNull();
+      noAccept();
+      confirmAddress();
+      comeBack();
+
+      await expectAcceptWithFocus();
+      expect(apiCalls()).toEqual([]);
+    });
+
+    it("notices the confirmation when a phone shows the page again", async () => {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      const change = (state: DocumentVisibilityState) => {
+        visibility.mockReturnValue(state);
+        fireEvent(document, new Event("visibilitychange"));
+      };
+      try {
+        await openInvitation();
+        await createAccount();
+        await screen.findByText(ON_ITS_WAY);
+        confirmAddress();
+        const before = identityCalls("lookup").length;
+        change("hidden");
+        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+        expect(identityCalls("lookup")).toHaveLength(before);
+        noAccept();
+        change("visible");
+
+        await expectAcceptWithFocus();
+        expect(apiCalls()).toEqual([]);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it("answers a click that comes together with coming back", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+      comeBack();
+      click(CONFIRMED);
+
+      expect(await screen.findByText(NOT_YET)).toBeTruthy();
+    });
+
+    it("sends the email again only after a minute, and says so", async () => {
+      await openInvitation();
+      await createAccount();
+      vi.useFakeTimers();
+      // Sent again from here on the fake clock.
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      const again = () =>
+        screen.getByRole("button", { name: "Send the email again" });
+      expect(screen.getByText(MINUTE)).toBeTruthy();
+      expect(again().getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(again());
+      await act(() => vi.advanceTimersByTimeAsync(58_000));
+      fireEvent.click(again());
+      expect(emails()).toHaveLength(1);
+
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(screen.queryByText(MINUTE)).toBeNull();
+      expect(again().getAttribute("aria-disabled")).toBe("false");
+      fireEvent.click(again());
+      await act(() => vi.advanceTimersByTimeAsync(100));
+      expect(emails()).toHaveLength(2);
+    });
+
+    it.each([
+      [
+        "too many emails",
+        firebaseError("TOO_MANY_ATTEMPTS_TRY_LATER"),
+        "Too many attempts. Wait a few minutes and try again.",
+      ],
+      ["no connection", offline, NO_CONNECTION],
+      [
+        "anything else",
+        firebaseError("QUOTA_EXCEEDED"),
+        "Sending the email did not work. Please try again later.",
+      ],
+    ])(
+      "explains %s, and lets the person try again",
+      async (_case, respond, message) => {
+        register(STRANGER);
+        await signInHere(NEW);
+        backend.firebase = respond;
+        click("Send the email");
+
+        expect((await screen.findByRole("alert")).textContent).toBe(message);
+        expect(text()).not.toMatch(TECHNICAL);
+        backend.firebase = null;
+        click("Send the email");
+        await screen.findByText(ON_ITS_WAY);
+        expect(screen.queryByRole("alert")).toBeNull();
+      },
+    );
+
+    it("explains a check that did not work", async () => {
+      register(STRANGER);
+      await signInHere(NEW);
+      backend.firebase = offline;
+      click(CONFIRMED);
+
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        NO_CONNECTION,
+      );
+      noAccept();
+    });
+
+    it("accepts on another device, where the person signs in", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+      await closePage();
+      localStorage.clear();
+      confirmAddress();
+      await openInvitation();
+      fireEvent.click(
+        await screen.findByRole("button", {
+          name: "I already have an account",
+        }),
+      );
+      await signInAs(NEW);
+      await accept(NEW);
+
+      await heading(TENANT_AREA);
+    });
+
+    it("accepts after a reload, although the stored token is older than the confirmation", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByText(ON_ITS_WAY);
+      await closePage();
+      confirmAddress();
+      await openInvitation();
+      await accept(NEW);
+
+      await heading(TENANT_AREA);
+    });
+
+    it("leads the tenant into an account that a stranger had registered", async () => {
+      const account = register({ ...STRANGER, password: "of-the-stranger" });
+      await openInvitation();
+      await createAccount();
+      const notice = await screen.findByRole("alert");
+      expect(notice.textContent).toContain("Forgot password");
+      click("Forgot password");
+      click("Send link");
+      await screen.findByText(SENT);
+      // On Firebase's page. It may leave the address unconfirmed.
+      account.password = NEW.password;
+      click("Back to sign in");
+      await signInAs(NEW);
+      await screen.findByRole("button", { name: CONFIRMED });
+      expect(emails()).toEqual([]);
+      click("Send the email");
+      await screen.findByText(ON_ITS_WAY);
+      confirmAddress();
+      click(CONFIRMED);
+      await accept(NEW);
+
+      await heading(TENANT_AREA);
+    });
+
+    it("goes back to the confirmation when the backend asks for it", async () => {
+      await openInvitation();
+      await createConfirmedAccount();
+      backend.api = (_who, body) =>
+        operationOf(body) === "AcceptInvitation"
+          ? Promise.resolve(
+              apiError("FORBIDDEN", 403, "Confirm your email address first."),
+            )
+          : null;
+      await accept(NEW);
+
+      const shown = await screen.findByText(CONFIRM_TEXT);
+      await waitFor(() => expect(document.activeElement).toBe(shown));
+      expect(text()).not.toContain("accept it again");
+      // The one after creating the account, and no other by itself.
+      expect(emails()).toHaveLength(1);
+    });
+
+    it("does not send a confirmed person back and forth", async () => {
+      const refusal = "Your account is not set up yet.";
+      await openInvitation();
+      await createConfirmedAccount();
+      backend.api = (_who, body) =>
+        operationOf(body) === "AcceptInvitation"
+          ? Promise.resolve(apiError("FORBIDDEN", 403, refusal))
+          : null;
+      await accept(NEW);
+      fireEvent.click(await screen.findByRole("button", { name: CONFIRMED }));
+      await accept(NEW);
+
+      expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+      expect(screen.queryByText(CONFIRM_TEXT)).toBeNull();
+      await accept(NEW);
+      expect((await screen.findByRole("alert")).textContent).toBe(refusal);
+      click("Use another account");
+      await screen.findByRole("button", { name: "Create account" });
+    });
+
+    it("lets the person use another account", async () => {
+      await openInvitation();
+      await createAccount();
+      await screen.findByRole("button", { name: CONFIRMED });
+      click("Use another account");
+
+      await screen.findByRole("button", { name: "Create account" });
+      expect(window.location.hash).toBe(`#${TOKEN}`);
+    });
+  });
+
+  it("shows that the invitation is for another address, as a final answer", async () => {
+    backend.invitations.set(TOKEN, {
+      home: FLAT_7,
+      acceptedBy: null,
+      email: "invited@example.com",
+    });
+    await openInvitation();
+    await createConfirmedAccount();
+    await accept(NEW);
+
+    expect((await screen.findByRole("alert")).textContent).toBe(OTHER_ADDRESS);
+    expect(text()).not.toContain("invited@example.com");
+    click("Use another account");
+    await screen.findByRole("button", { name: "Create account" });
+  });
+});
+
+describe("a session that no longer counts, after accepting elsewhere", () => {
+  const SIGN_IN_AGAIN = "Please sign in again";
+  const SIGN_IN_AGAIN_BUTTON = "Sign in again";
+  const NOT_VALID = "Your sign-in is no longer valid.";
+  const refuseAll = () =>
+    Promise.resolve(apiError("UNAUTHORIZED", 401, "Sign in to continue."));
+
+  it("asks to sign in again at the next page load, once and without a loop", async () => {
+    await signedIn(TENANT);
+    await closePage();
+    backend.calls = [];
+    backend.api = refuseAll;
+    await openPage("/requests");
+    await heading(SIGN_IN_AGAIN);
+
+    expect(screen.getByRole("alert").textContent).toContain(NOT_VALID);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(operations()).toEqual(["SyncCurrentUser"]);
+    expect(router.state.visited).toEqual(["/requests"]);
+    backend.api = null;
+    click(SIGN_IN_AGAIN_BUTTON);
+    await screen.findByLabelText("Password");
+    expect(router.state.path).toBe("/sign-in");
+    await signInAs(TENANT);
+    await heading(TENANT_AREA);
+  });
+
+  it("asks to sign in again on a page that is open already", async () => {
+    await signedIn(TENANT);
+    backend.calls = [];
+    backend.api = refuseAll;
+    await act(() => queryClient.refetchQueries({ queryKey: ["my-requests"] }));
+
+    expect(await screen.findByText(NOT_VALID)).toBeTruthy();
+    // The page stays, with what somebody may have typed there.
+    expect(screen.getByRole("heading", { name: TENANT_AREA })).toBeTruthy();
+    expect(operations()).toEqual(["MyMaintenanceRequests"]);
+    backend.api = null;
+    click(SIGN_IN_AGAIN_BUTTON);
+    await signInAs(TENANT);
+    await heading(TENANT_AREA);
   });
 });

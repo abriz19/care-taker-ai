@@ -9,6 +9,7 @@ import { Button } from "~/components/ui/Button";
 import { LoadingPage } from "~/components/ui/LoadingPage";
 import { Redirect } from "~/components/ui/Redirect";
 import { NotLinked } from "./NotLinked";
+import { SignInAgain, SignInAgainNotice } from "./SignInAgain";
 import { useAccount } from "./use-account";
 
 const AREAS: Record<UserRole, string> = {
@@ -38,6 +39,8 @@ export function AccountGate({
     case "unconfigured":
     case "signed-out":
       return <Redirect to="/sign-in" />;
+    case "refused":
+      return <SignInAgain />;
     case "failed":
       return (
         <main className="mx-auto max-w-md space-y-4 px-4 py-16">
@@ -61,6 +64,7 @@ export function AccountGate({
           <header className="flex items-center justify-end gap-2 border-b border-slate-200 bg-white px-4 py-2">
             <SignOutButton />
           </header>
+          <SignInAgainNotice key={account.id} />
           {children}
         </>
       ) : (

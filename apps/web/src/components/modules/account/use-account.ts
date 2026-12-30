@@ -1,5 +1,7 @@
-import { skipToken, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { toApiError } from "@abriz/shared";
 import { SyncCurrentUserDocument, type UserRole } from "@abriz/types";
 
 import { useSession } from "~/components/modules/auth/use-session";
@@ -9,9 +11,14 @@ export type AccountState =
   | { status: "loading" }
   | { status: "unconfigured" }
   | { status: "signed-out" }
+  /** The backend no longer accepts this sign-in: only a new one helps. */
+  | { status: "refused" }
   | { status: "failed"; message: string; retry: () => void }
   | { status: "not-linked"; email: string | null }
   | { status: "linked"; id: string; role: UserRole };
+
+const isRefusal = (error: unknown) =>
+  error !== null && toApiError(error).kind === "unauthorized";
 
 /** Who is signed in according to the backend, which creates the user if needed. */
 export function useAccount(): AccountState {
@@ -39,6 +46,7 @@ export function useAccount(): AccountState {
       ? { status: "linked", id, role }
       : { status: "not-linked", email: session.email };
   }
+  if (isRefusal(error)) return { status: "refused" };
   if (error) {
     return {
       status: "failed",
@@ -48,4 +56,27 @@ export function useAccount(): AccountState {
   }
 
   return { status: "loading" };
+}
+
+/**
+ * Whether the backend refused the sign-in after the account was loaded, in
+ * whatever the open page asks for. It stays true: a query without data forgets
+ * its error at every new try, but only a new sign-in helps.
+ */
+export function useIsRefusedSince(): boolean {
+  const cache = useQueryClient().getQueryCache();
+  const [isRefused, setIsRefused] = useState(() =>
+    cache.getAll().some(({ state }) => isRefusal(state.error)),
+  );
+
+  useEffect(
+    () =>
+      cache.subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "error") return;
+        if (isRefusal(event.action.error)) setIsRefused(true);
+      }),
+    [cache],
+  );
+
+  return isRefused;
 }

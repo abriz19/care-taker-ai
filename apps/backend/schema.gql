@@ -90,6 +90,7 @@ type ManagedMaintenanceRequest {
   hazards: [SafetyHazard!]!
   id: ID!
   permissionToEnter: Boolean!
+  photos: [RequestPhoto!]!
 
   """Why a person has to look at it. Null when nobody has to."""
   reviewReason: ReviewReason
@@ -172,6 +173,9 @@ type Mutation {
 
   """Makes earlier links of this tenant invalid."""
   createInvitation(tenantId: ID!): CreatedInvitation!
+
+  """A place for one JPEG of at most 4 MB. The link works for 10 minutes."""
+  createPhotoUpload: PhotoUpload!
   createProperty(input: PropertyInput!): ManagedProperty!
   createUnit(label: String!, propertyId: ID!): ManagedUnit!
 
@@ -189,6 +193,17 @@ type Mutation {
   """Changes the details, never the tenant's access."""
   updateTenant(id: ID!, input: TenantInput!): ManagedTenant!
   updateUnit(id: ID!, label: String!): ManagedUnit!
+}
+
+type PhotoUpload {
+  expiresAt: DateTime!
+
+  """To send with the PUT, unchanged."""
+  headers: [UploadHeader!]!
+
+  """For photoUploadIds of the request."""
+  uploadId: ID!
+  url: String!
 }
 
 input PropertyInput {
@@ -220,6 +235,15 @@ type RequestActivity {
   note: String
   toStatus: RequestStatus
   type: ActivityType!
+}
+
+type RequestPhoto {
+  id: ID!
+
+  """
+  Works for 10 minutes. Null while the storage is unavailable, and in lists.
+  """
+  url: String
 }
 
 enum RequestStatus {
@@ -272,6 +296,9 @@ input SubmitMaintenanceRequestInput {
   description: String!
   permissionToEnter: Boolean!
 
+  """The uploadIds of 0 to 3 photos that are uploaded, in their order."""
+  photoUploadIds: [ID!]!
+
   """What the tenant says is happening right now."""
   reportedHazards: [SafetyHazard!]!
 
@@ -311,6 +338,7 @@ type TenantMaintenanceRequest {
   """Empty unless the status is NEEDS_INFORMATION."""
   openQuestions: [Clarification!]!
   permissionToEnter: Boolean!
+  photos: [RequestPhoto!]!
 
   """Empty unless the status is EMERGENCY."""
   safetyGuidance: [SafetyGuidance!]!
@@ -344,6 +372,11 @@ type Unit {
   label: String!
   propertyAddress: String!
   propertyName: String!
+}
+
+type UploadHeader {
+  name: String!
+  value: String!
 }
 
 enum Urgency {

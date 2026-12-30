@@ -7,6 +7,7 @@ import {
   toClarificationView,
   type ClarificationView,
 } from "./clarification-view";
+import type { StoredPhoto } from "./request-photos.service";
 import { rentedBy, toUnitView, UNIT_SELECT, type UnitView } from "./unit-view";
 
 const LIST_SIZE = 50;
@@ -30,6 +31,10 @@ const TENANT_REQUEST_SELECT = {
     orderBy: { key: "asc" },
   },
   unit: { select: UNIT_SELECT },
+  photos: {
+    select: { id: true, objectKey: true },
+    orderBy: { position: "asc" },
+  },
   visitWindows: {
     select: { startsAt: true, endsAt: true },
     orderBy: [{ startsAt: "asc" }, { endsAt: "asc" }],
@@ -42,9 +47,10 @@ type TenantRequestRow = Prisma.MaintenanceRequestGetPayload<{
 
 export type TenantRequest = Omit<
   TenantRequestRow,
-  "hazards" | "unit" | "triageRound" | "clarifications"
+  "hazards" | "unit" | "photos" | "triageRound" | "clarifications"
 > & {
   unit: UnitView;
+  photos: StoredPhoto[];
   safetyGuidance: SafetyGuidance[];
   openQuestions: ClarificationView[];
 };
@@ -94,6 +100,10 @@ export class TenantRequestService {
       take: LIST_SIZE,
     });
 
-    return rows.map(toTenantRequest);
+    // No links for a whole list: it can hold 150 photos.
+    return rows.map((row) => ({
+      ...toTenantRequest(row),
+      photos: row.photos.map(({ id }) => ({ id, objectKey: null })),
+    }));
   }
 }

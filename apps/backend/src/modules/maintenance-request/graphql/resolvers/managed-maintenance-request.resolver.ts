@@ -1,6 +1,14 @@
 import { ParseUUIDPipe } from "@nestjs/common";
 import { CommandBus, QueryBus } from "@nestjs/cqrs";
-import { Args, ID, Mutation, Query, Resolver } from "@nestjs/graphql";
+import {
+  Args,
+  ID,
+  Mutation,
+  Parent,
+  Query,
+  ResolveField,
+  Resolver,
+} from "@nestjs/graphql";
 
 import { CurrentUser, type AuthUser } from "@infrastructure/auth";
 import { ReviewMaintenanceRequestCommand } from "../../commands";
@@ -8,18 +16,22 @@ import {
   FindManagedRequestQuery,
   FindManagedRequestsQuery,
 } from "../../queries";
+import type { ManagedRequest } from "../../services/managed-request";
+import { RequestPhotosService } from "../../services/request-photos.service";
 import { ManagedRequestsArgs } from "../input-types/managed-requests.args";
 import { ReviewMaintenanceRequestInput } from "../input-types/review-maintenance-request.input";
 import {
   ManagedMaintenanceRequestModel,
   ManagedRequestPageModel,
 } from "../object-types/managed-maintenance-request.model";
+import { RequestPhotoModel } from "../object-types/request-photo.model";
 
 @Resolver(() => ManagedMaintenanceRequestModel)
 export class ManagedMaintenanceRequestResolver {
   constructor(
     private readonly queryBus: QueryBus,
     private readonly commandBus: CommandBus,
+    private readonly requestPhotos: RequestPhotosService,
   ) {}
 
   @Query(() => ManagedRequestPageModel, {
@@ -53,5 +65,13 @@ export class ManagedMaintenanceRequestResolver {
     return this.commandBus.execute(
       new ReviewMaintenanceRequestCommand(user, input),
     );
+  }
+
+  /** A field of its own, so that links are signed only when asked for, and after any transaction. */
+  @ResolveField(() => [RequestPhotoModel])
+  photos(
+    @Parent() { id, photos }: ManagedRequest,
+  ): Promise<RequestPhotoModel[]> {
+    return this.requestPhotos.linksTo(id, photos);
   }
 }

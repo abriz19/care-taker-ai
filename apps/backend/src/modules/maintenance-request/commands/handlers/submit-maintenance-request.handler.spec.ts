@@ -3,12 +3,14 @@ import {
   ForbiddenException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { Prisma, RequestStatus, SafetyHazard } from "@prisma/client";
 
 import type { PrismaService } from "@infrastructure/prisma";
 import type { UserAccessService } from "@shared/user";
+import type { RequestPhotosService } from "../../services/request-photos.service";
 import { submissionKey } from "../../services/submission-key";
 import type { TenantRequestService } from "../../services/tenant-request.service";
 import {
@@ -28,10 +30,12 @@ describe("SubmitMaintenanceRequestHandler", () => {
   const create = jest.fn();
   const update = jest.fn();
   const $transaction = jest.fn();
+  const keep = jest.fn();
   const handler = new SubmitMaintenanceRequestHandler(
     { unit: { findFirst: findUnit }, $transaction } as unknown as PrismaService,
     { requireRole } as unknown as UserAccessService,
     { find } as unknown as TenantRequestService,
+    { keep } as unknown as RequestPhotosService,
   );
 
   beforeEach(() => {
@@ -39,6 +43,7 @@ describe("SubmitMaintenanceRequestHandler", () => {
     requireRole.mockResolvedValue("user-1");
     findUnit.mockResolvedValue({ id: "unit-1" });
     find.mockResolvedValueOnce(null).mockResolvedValue(stored);
+    keep.mockResolvedValue({ kept: [], skipped: [] });
     create.mockResolvedValue({
       id: "request-1",
       status: RequestStatus.SUBMITTED,
@@ -54,6 +59,7 @@ describe("SubmitMaintenanceRequestHandler", () => {
     submissionId: "submission-1",
     unitId: "unit-1",
     description: "The kitchen tap drips.",
+    photoUploadIds: [],
     reportedHazards: [],
     visitWindows: [
       {
@@ -142,16 +148,22 @@ describe("SubmitMaintenanceRequestHandler", () => {
     });
   });
 
-  it("answers a missing role before anything else, without a log line", async () => {
-    const log = jest.spyOn(Logger.prototype, "error").mockImplementation();
-    requireRole.mockRejectedValue(new ForbiddenException());
+  it.each([
+    ["a missing role", new ForbiddenException()],
+    ["a session that no longer counts", new UnauthorizedException()],
+  ])(
+    "answers %s before anything else, without a log line",
+    async (_, refusal) => {
+      const log = jest.spyOn(Logger.prototype, "error").mockImplementation();
+      requireRole.mockRejectedValue(refusal);
 
-    await expect(
-      submit({ description: "Fire", visitWindows: [] }),
-    ).rejects.toBeInstanceOf(ForbiddenException);
-    expect(findUnit).not.toHaveBeenCalled();
-    expect(log).not.toHaveBeenCalled();
-  });
+      await expect(
+        submit({ description: "Fire", visitWindows: [] }),
+      ).rejects.toBe(refusal);
+      expect(findUnit).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuses a unit the tenant does not rent now, also for a repeated submit", async () => {
     const log = jest.spyOn(Logger.prototype, "error").mockImplementation();

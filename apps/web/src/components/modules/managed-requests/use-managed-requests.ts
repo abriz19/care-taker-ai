@@ -18,6 +18,9 @@ const CHECK_INTERVAL = 30_000;
 
 const currentUid = () => getFirebaseAuth()?.currentUser?.uid;
 
+/** Emergencies by the manager's own decision, which are no news to them. */
+export const ownEmergencies = new Set<string>();
+
 // Never taken from the cache without asking again: a new emergency must show.
 // networkMode "always": offline, fail with a message instead of waiting.
 
@@ -68,6 +71,8 @@ export function useReviewRequest({
     onSuccess: async ({ reviewMaintenanceRequest: saved }, _input, context) => {
       // Signing out empties the cache, and nothing of this must go back in.
       if (currentUid() !== context.sender) return;
+      if (saved.status === "EMERGENCY") ownEmergencies.add(saved.id);
+      else ownEmergencies.delete(saved.id);
       const queryKey = ["managed-request", saved.id];
       // A load that is under way can hold what was there before the decision.
       await queryClient.cancelQueries({ queryKey });

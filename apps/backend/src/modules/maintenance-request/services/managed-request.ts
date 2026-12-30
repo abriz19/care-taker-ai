@@ -28,6 +28,10 @@ export const MANAGED_REQUEST_SELECT = {
   contactPhone: true,
   contactEmail: true,
   updatedAt: true,
+  photos: {
+    select: { id: true, objectKey: true },
+    orderBy: { position: "asc" },
+  },
   visitWindows: {
     select: { startsAt: true, endsAt: true },
     orderBy: [{ startsAt: "asc" }, { endsAt: "asc" }],
@@ -60,8 +64,13 @@ export const MANAGED_REQUEST_SELECT = {
       note: true,
       createdAt: true,
     },
-    // A submit writes SUBMITTED and SAFETY_CHECKED at the same time; ActivityType declares those two in that order.
-    orderBy: [{ createdAt: "asc" }, { type: "asc" }, { id: "asc" }],
+    // A submit writes SUBMITTED, PHOTO_SKIPPED and SAFETY_CHECKED at the same time; ActivityType declares them in that order. The notes put several skipped photos in the order of the form.
+    orderBy: [
+      { createdAt: "asc" },
+      { type: "asc" },
+      { note: "asc" },
+      { id: "asc" },
+    ],
   },
 } satisfies Prisma.MaintenanceRequestSelect;
 

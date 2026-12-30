@@ -18,8 +18,8 @@ const HOUR_SECONDS = 3_600;
 /** 24 hourly attempts follow the quick ones. */
 export const LAST_ATTEMPT = QUICK_ATTEMPTS + 24;
 
-/** Longer than the AI timeout of 45 seconds and both transactions together. */
-const LOCK_SECONDS = 120;
+/** Longer than the photo downloads, the AI timeout of 45 seconds and both transactions together. */
+export const LOCK_SECONDS = 120;
 
 /** No two open claims of a task share an attempt number. */
 export interface TriageClaim {
@@ -29,6 +29,8 @@ export interface TriageClaim {
   /** An earlier attempt has told the manager why there is no result. */
   hasReason: boolean;
   subject: TriageSubject;
+  /** Where its photos are, in their order. */
+  photoKeys: string[];
 }
 
 export interface TriageFailure {
@@ -154,7 +156,7 @@ export class TriageQueue {
         RETURNING id, request_id AS "requestId", attempts`;
       if (!task) return null;
 
-      const { status, updatedAt, reviewReason, ...subject } =
+      const { status, updatedAt, reviewReason, photos, ...subject } =
         await tx.maintenanceRequest.findUniqueOrThrow({
           where: { id: task.requestId },
           select: {
@@ -163,6 +165,10 @@ export class TriageQueue {
             reviewReason: true,
             description: true,
             safetyRules: true,
+            photos: {
+              select: { objectKey: true },
+              orderBy: { position: "asc" },
+            },
             clarifications: {
               select: { key: true, answer: true },
               where: { answer: { not: null } },
@@ -196,6 +202,7 @@ export class TriageQueue {
         attempt: task.attempts,
         hasReason: reviewReason !== null,
         subject,
+        photoKeys: photos.map(({ objectKey }) => objectKey),
       };
     });
   }

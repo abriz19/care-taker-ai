@@ -1,11 +1,21 @@
 import { setTimeout as realDelay } from "node:timers/promises";
 import { Logger } from "@nestjs/common";
+import type { ConfigService } from "@nestjs/config";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { Subject } from "rxjs";
 
-import { AiError, type AiClient } from "@infrastructure/ai";
+import type { Configuration } from "@config";
+import { AiClient, AiError } from "@infrastructure/ai";
 import type { TriageOutput } from "../domain";
-import type { TriageClaim, TriageQueue } from "./triage-queue.service";
+import {
+  PHOTO_LIMITS_MS,
+  type RequestPhotosService,
+} from "../services/request-photos.service";
+import {
+  LOCK_SECONDS,
+  type TriageClaim,
+  type TriageQueue,
+} from "./triage-queue.service";
 import { TriageWorker } from "./triage-worker.service";
 
 jest.mock("node:timers/promises", () => ({ setTimeout: jest.fn() }));
@@ -22,6 +32,7 @@ const claimWith = (attempt: number, hasReason = false): TriageClaim => ({
     safetyRules: [],
     clarifications: [],
   },
+  photoKeys: [],
 });
 
 const output: TriageOutput = {
@@ -40,6 +51,8 @@ describe("TriageWorker", () => {
   const finish = jest.fn();
   const release = jest.fn();
   const generateJson = jest.fn();
+  const load = jest.fn();
+  let apiKey: string;
   let listen$: Subject<void>;
   let worker: TriageWorker;
   let warn: jest.SpyInstance;
@@ -50,6 +63,7 @@ describe("TriageWorker", () => {
     warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
     error = jest.spyOn(Logger.prototype, "error").mockImplementation();
     claim.mockResolvedValue(null);
+    load.mockResolvedValue([]);
     // A pause lasts until the worker stops, unless a test ends it.
     delay.mockImplementation(
       (_ms, _value, options) =>
@@ -59,11 +73,17 @@ describe("TriageWorker", () => {
           );
         }),
     );
+    apiKey = "test-key";
     listen$ = new Subject();
     worker = new TriageWorker(
       { addMissing, claim, finish, release } as unknown as TriageQueue,
       { model: "test-model", generateJson } as unknown as AiClient,
+      { load } as unknown as RequestPhotosService,
       { listen$ } as unknown as HttpAdapterHost,
+      { get: () => ({ apiKey }) } as unknown as ConfigService<
+        Configuration,
+        true
+      >,
     );
   });
   afterEach(() => worker.onModuleDestroy());
@@ -149,6 +169,96 @@ describe("TriageWorker", () => {
       "test-model",
     );
     expect(JSON.stringify(warn.mock.calls)).not.toContain("zz-text");
+  });
+
+  describe("with photos", () => {
+    const claimed = { ...claimWith(1), photoKeys: ["zz-key-1", "zz-key-2"] };
+
+    it("sends them with the report, in their order", async () => {
+      const jpegs = [Buffer.from("1"), Buffer.from("2")];
+      claim.mockResolvedValue(claimed);
+      load.mockResolvedValue(jpegs);
+      generateJson.mockResolvedValue(output);
+
+      await worker.runNext();
+
+      expect(load).toHaveBeenCalledWith(["zz-key-1", "zz-key-2"]);
+      expect(generateJson).toHaveBeenCalledWith(
+        expect.objectContaining({ jpegs }),
+      );
+    });
+
+    it("does not ask the AI without a photo that cannot be read, and logs no key", async () => {
+      claim.mockResolvedValue(claimed);
+      load.mockRejectedValue(new Error("No zz-key-1"));
+
+      await worker.runNext();
+
+      expect(generateJson).not.toHaveBeenCalled();
+      expect(finish).toHaveBeenCalledWith(
+        claimed,
+        {
+          failure: "AI_UNAVAILABLE",
+          quick: true,
+          hourly: true,
+          called: true,
+        },
+        "test-model",
+      );
+      expect(warn.mock.calls).toEqual([
+        [expect.objectContaining({ failure: "PHOTO_UNAVAILABLE" })],
+      ]);
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("zz-key");
+    });
+
+    it("loads none and makes no call without a key", async () => {
+      apiKey = "";
+      claim.mockResolvedValue(claimed);
+      load.mockRejectedValue(new Error("Storage is off"));
+
+      await worker.runNext();
+
+      expect(load).not.toHaveBeenCalled();
+      expect(generateJson).not.toHaveBeenCalled();
+      expect(finish).toHaveBeenCalledWith(
+        claimed,
+        {
+          failure: "AI_NOT_CONFIGURED",
+          quick: false,
+          hourly: true,
+          called: false,
+        },
+        "test-model",
+      );
+      expect(warn.mock.calls).toEqual([
+        [expect.objectContaining({ failure: "NOT_CONFIGURED" })],
+      ]);
+    });
+
+    it("stops during a download and releases the claim", async () => {
+      claim.mockResolvedValue(claimed);
+      load.mockReturnValue(new Promise(() => undefined));
+      worker.start();
+      await new Promise(setImmediate);
+      expect(load).toHaveBeenCalledTimes(1);
+
+      await worker.onModuleDestroy();
+
+      expect(release).toHaveBeenCalledWith(claimed);
+      expect(generateJson).not.toHaveBeenCalled();
+    });
+
+    it("has a claim that outlasts the downloads and the AI call, with 30 seconds to spare", () => {
+      const { timeoutMs } = new AiClient({
+        get: () => ({ apiKey: "", model: "" }),
+      } as unknown as ConfigService<Configuration, true>) as unknown as {
+        timeoutMs: number;
+      };
+
+      expect(LOCK_SECONDS * 1000).toBeGreaterThanOrEqual(
+        PHOTO_LIMITS_MS.triage + timeoutMs + 30_000,
+      );
+    });
   });
 
   it.each<[string, TriageClaim, boolean]>([

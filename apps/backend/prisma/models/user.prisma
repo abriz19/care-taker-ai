@@ -9,10 +9,13 @@ enum UserRole {
 model User {
   id                String               @id @default(uuid()) @db.Uuid
   firebaseUid       String               @unique @map("firebase_uid")
+  /// Kept from the token until the account has a role. Then it is fixed.
   email             String?
   createdAt         DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime             @updatedAt @map("updated_at") @db.Timestamptz(3)
   role              UserRole?
+  /// Sign-ins before this time no longer count. Set whenever a tenant accepts a home.
+  sessionsValidFrom DateTime?            @map("sessions_valid_from") @db.Timestamptz(3)
   tenancies         Tenant[]
   managedProperties Property[]
   requests          MaintenanceRequest[]

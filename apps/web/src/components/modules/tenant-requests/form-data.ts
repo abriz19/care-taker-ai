@@ -120,6 +120,8 @@ export function toSubmission(
       submissionId,
       unitId,
       description: cleanText(values.description),
+      // Chosen apart from the form's values, when it is sent.
+      photoUploadIds: [],
       reportedHazards: values.hazards,
       visitWindows: holdBack ? [] : windows,
       permissionToEnter: values.permissionToEnter,
@@ -227,7 +229,14 @@ export function toFormErrors(
       },
     );
     const [first] = messages;
-    if (name === "visitWindows") errors[name] = NO_VISIT;
+    // The photos have one field, whichever of them the backend names.
+    if (name.startsWith("photoUploadIds")) {
+      if (first) {
+        errors.photoUploadIds = first.includes("photoUploadIds")
+          ? "A photo could not be used."
+          : first;
+      }
+    } else if (name === "visitWindows") errors[name] = NO_VISIT;
     else if (first) errors[name] = inPlainWords(name, first, input);
   }
 

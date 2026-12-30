@@ -83,10 +83,22 @@ const modeOf = ({ status, reviewable }: ManagedRequestFieldsFragment): Mode => {
   return reviewable ? "review" : "closed";
 };
 
-/** Why the form that was there is not there any more. */
+/** The form as it is on screen: "ruled" is a review that cannot lower. */
+type Shape = Mode | "ruled";
+
+const shapeOf = (request: ManagedRequestFieldsFragment): Shape => {
+  const mode = modeOf(request);
+  const { status, safetyRules } = request;
+
+  return mode === "review" && status === "EMERGENCY" && safetyRules.length > 0
+    ? "ruled"
+    : mode;
+};
+
+/** Why the form that was there is not there any more, or not as it was. */
 function changedBecause(
   status: RequestStatus,
-  mode: Mode,
+  shape: Shape,
   wasRuled: boolean,
   isByManager: boolean,
 ): string {
@@ -98,8 +110,11 @@ function changedBecause(
   }
 
   if (status === "EMERGENCY") {
+    if (shape === "ruled") {
+      return "A safety rule made it an emergency, so its urgency cannot be lowered.";
+    }
     // Only a rule's emergency leaves nothing to decide.
-    if (mode !== "closed") return "It is an emergency now.";
+    if (shape !== "closed") return "It is an emergency now.";
     if (!wasRuled) {
       return "A safety rule made it an emergency, so there is nothing left to decide.";
     }
@@ -136,11 +151,14 @@ export function ReviewForm({
   const replacedRef = useRef<HTMLDivElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
   const withdrawnRef = useRef<HTMLDivElement>(null);
+  // What has the focus in here, or had it when a load took it away.
+  const focusedRef = useRef<Element | null>(null);
 
   const mode = modeOf(request);
+  const shape = shapeOf(request);
   const isRaising = mode === "raise";
   // The form that the manager has seen, to say why when a load replaces it.
-  const [shownAs, setShownAs] = useState(mode);
+  const [shownAs, setShownAs] = useState(shape);
   // A rule's emergency stays one.
   const isRuled = safetyRules.length > 0;
   // Raising keeps the category that the request has.
@@ -173,7 +191,7 @@ export function ReviewForm({
   const review = useReviewRequest({
     onSaved: (saved) => {
       // What the manager's own save brings needs no explanation.
-      setShownAs(modeOf(saved));
+      setShownAs(shapeOf(saved));
       setChosen({});
       setIsSaved(true);
     },
@@ -200,12 +218,6 @@ export function ReviewForm({
     if (isAsking) questionRef.current?.focus();
   }, [isAsking]);
   useEffect(() => {
-    // Only when the focus was in the question, and so went away with it.
-    if (isWithdrawn && document.activeElement === document.body) {
-      withdrawnRef.current?.focus();
-    }
-  }, [isWithdrawn]);
-  useEffect(() => {
     if (failure) failureRef.current?.focus();
   }, [failure]);
   useEffect(() => {
@@ -217,21 +229,22 @@ export function ReviewForm({
       ?.focus();
   }, [errors]);
 
-  if (shownAs === "closed" && mode !== "closed") setShownAs(mode);
-  const isReplaced = shownAs !== mode && !review.isPending;
+  if (shownAs === "closed" && mode !== "closed") setShownAs(shape);
+  const isReplaced = shownAs !== shape && !review.isPending;
   useEffect(() => {
-    // Only when the field that had the focus is gone with the form.
-    if (isReplaced && document.activeElement === document.body) {
-      replacedRef.current?.focus();
-    }
-  }, [isReplaced]);
+    // Only when a load took away what had the focus: on to what says why.
+    // Somebody who was only reading is left where they are.
+    if (!focusedRef.current || document.activeElement !== document.body) return;
+    if (isWithdrawn) withdrawnRef.current?.focus();
+    else if (isReplaced) replacedRef.current?.focus();
+  }, [shape, isWithdrawn, isReplaced]);
 
   const change = (choice: Choice) => {
     setChosen((current) => ({ ...current, ...choice }));
     setErrors({});
     setIsSaved(false);
     setAskedAt(undefined);
-    setShownAs(mode);
+    setShownAs(shape);
   };
   const dismiss = (choice: Choice) => {
     change(choice);
@@ -254,7 +267,7 @@ export function ReviewForm({
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (review.isPending) return;
-    setShownAs(mode);
+    setShownAs(shape);
     const missing: Choice = {
       ...(!category && { category: "Choose a category." }),
       ...(!urgency && { urgency: "Choose an urgency." }),
@@ -287,7 +300,16 @@ export function ReviewForm({
   );
 
   return (
-    <div className="space-y-3">
+    <div
+      className="space-y-3"
+      onFocus={(event) => {
+        focusedRef.current = event.target;
+      }}
+      onBlur={(event) => {
+        // Left by the manager, and not because the element went away.
+        if (document.activeElement !== event.target) focusedRef.current = null;
+      }}
+    >
       <div ref={failureRef} role="alert" tabIndex={-1}>
         {failure && (
           <p className="rounded-lg border-2 border-red-700 bg-white p-4 font-semibold text-red-700">
@@ -302,7 +324,7 @@ export function ReviewForm({
         {isReplaced && (
           <p className="font-semibold">
             This request changed while you had it open.{" "}
-            {changedBecause(status, mode, wasRuled, isByManager)}
+            {changedBecause(status, shape, wasRuled, isByManager)}
           </p>
         )}
       </div>

@@ -1,6 +1,7 @@
 import { aiConfig } from "./ai.config";
 import { appConfig } from "./app.config";
 import { databaseConfig } from "./database.config";
+import { storageConfig } from "./storage.config";
 
 describe("configuration", () => {
   const original = process.env;
@@ -53,4 +54,27 @@ describe("configuration", () => {
 
     expect(aiConfig()).toEqual({ apiKey: "key", model: "other-model" });
   });
+
+  it.each([undefined, " "])("turns photos off with bucket %j", (bucket) => {
+    if (bucket !== undefined) process.env.STORAGE_BUCKET = bucket;
+
+    expect(storageConfig()).toEqual({ bucket: "" });
+  });
+
+  it("reads the bucket", () => {
+    process.env.STORAGE_BUCKET = " photos ";
+
+    expect(storageConfig()).toEqual({ bucket: "photos" });
+  });
+
+  it.each(["STORAGE_EMULATOR_HOST", "GOOGLE_SDK_NODE_LOGGING"])(
+    "removes the storage package's own %s",
+    (name) => {
+      process.env[name] = "anything";
+
+      storageConfig();
+
+      expect(process.env[name]).toBeUndefined();
+    },
+  );
 });
