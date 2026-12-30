@@ -2,18 +2,25 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { skipToken, useQuery } from "@tanstack/react-query";
 
 import type { TenantRequestFieldsFragment } from "@abriz/types";
 
-import { formatDateTime, STATUS_TEXT } from "./labels";
+import { formatDateTime, missingPhotosText, STATUS_TEXT } from "./labels";
 import { useTakesLateEmergencies } from "./late-emergency";
 import { LoadFailed } from "./LoadFailed";
 import { QuestionForm } from "./QuestionForm";
+import { RequestPhotos } from "./RequestPhotos";
 import { SafetyGuidanceList } from "./SafetyGuidanceList";
 import { useMyRequest } from "./use-tenant-requests";
 
 export function RequestDetail({ id }: { id: string }) {
   const { request, status, isStatusStale, error, refetch } = useMyRequest(id);
+  // Left by the form that sent this request, for as long as the app is open.
+  const { data: missingPhotos } = useQuery<number>({
+    queryKey: ["missing-photos", id],
+    queryFn: skipToken,
+  });
   // The API's words for a mistyped address are technical.
   const message = error?.message.includes("uuid is expected")
     ? "This address does not lead to a request."
@@ -71,6 +78,9 @@ export function RequestDetail({ id }: { id: string }) {
           !error && <p>Loading…</p>
         )}
       </div>
+      {missingPhotos !== undefined && missingPhotos > 0 && (
+        <p>{missingPhotosText(missingPhotos)}</p>
+      )}
       {request && (
         <>
           <QuestionForm
@@ -92,6 +102,14 @@ export function RequestDetail({ id }: { id: string }) {
                 {request.description}
               </dd>
             </div>
+            {request.photos.length > 0 && (
+              <div>
+                <dt>Photos</dt>
+                <dd>
+                  <RequestPhotos photos={request.photos} />
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Home</dt>
               <dd className="break-words">

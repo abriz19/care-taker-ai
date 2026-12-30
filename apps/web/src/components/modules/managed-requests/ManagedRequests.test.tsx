@@ -14,7 +14,11 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@abriz/shared";
-import type { ManagedRequestFieldsFragment } from "@abriz/types";
+import {
+  ManagedMaintenanceRequestsDocument,
+  ReviewMaintenanceRequestDocument,
+  type ManagedRequestFieldsFragment,
+} from "@abriz/types";
 
 import { ManagedRequestDetail } from "./ManagedRequestDetail";
 import { ManagedRequestList } from "./ManagedRequestList";
@@ -51,6 +55,7 @@ const request: ManagedRequestFieldsFragment = {
     propertyName: "Test House",
     propertyAddress: "1 Test Street",
   },
+  photos: [],
   visitWindows: [],
   reviewable: false,
   clarifications: [],
@@ -455,6 +460,29 @@ describe("the manager's requests", () => {
     },
   );
 
+  it("shows the photos of a request", async () => {
+    await showRequest({
+      photos: [{ id: "p-1", url: "https://storage.test/a" }],
+    });
+
+    expect(screen.getByRole("img", { name: "Photo 1 of 1" })).toBeTruthy();
+  });
+
+  it("names a photo that was left out in the history", async () => {
+    await showRequest({
+      activities: [
+        {
+          id: "a-1",
+          type: "PHOTO_SKIPPED",
+          byUser: false,
+          createdAt: "2030-01-01T09:00:00.000Z",
+        },
+      ],
+    });
+
+    expect(screen.getByText("A photo was left out")).toBeTruthy();
+  });
+
   it("names values of an AI result that it does not know", async () => {
     await showRequest({
       triage: {
@@ -666,6 +694,7 @@ describe("an emergency that comes in while the page is open", () => {
     await openRequest(calm);
     const { region, changes } = watch();
     expect(region.textContent).toBe("");
+    expect(region.getAttribute("aria-atomic")).toBe("true");
     next({ ...request, activities: [] });
     await interval();
 
@@ -712,9 +741,139 @@ describe("an emergency that comes in while the page is open", () => {
     await interval();
 
     expect(region.textContent).toBe(`${NEW}Smoke in the kitchen.`);
+    expect(region.getAttribute("aria-atomic")).toBe("true");
     const count = changes.length;
     await interval();
     expect(changes).toHaveLength(count);
+  });
+
+  // In the backend's order: emergencies first, then the newest first.
+  const createdAt = (minutesAgo: number) =>
+    new Date(Date.UTC(2030, 0, 1, 9) - minutesAgo * 60_000).toISOString();
+  const emergencyAt = (index: number) => ({
+    ...request,
+    id: `old-${index}`,
+    description: `Old ${index}.`,
+    createdAt: createdAt(index + 1),
+  });
+  const fullPage = Array.from({ length: 25 }, (_unused, index) =>
+    emergencyAt(index),
+  );
+  const calmAt = (index: number) => ({ ...calm, id: `calm-${index}` });
+
+  /** The list shows `first`, and the next check finds `then`. */
+  const checkList = async (
+    first: ManagedRequestFieldsFragment[],
+    then: ManagedRequestFieldsFragment[],
+    search = "",
+  ) => {
+    fake.search = search;
+    fake.request.mockResolvedValue(page(60, first));
+    renderWithClient(<ManagedRequestList />);
+    await screen.findByText("60 requests");
+    const { region } = watch();
+    fake.request.mockResolvedValue(page(60, then));
+    await interval();
+
+    return region.textContent;
+  };
+
+  it("is not called new when it moved over from the page before", async () => {
+    const news = await checkList(
+      [calmAt(1), calmAt(2)],
+      [emergencyAt(25), calmAt(1)],
+      "page=2",
+    );
+
+    expect(news).toBe("");
+  });
+
+  it.each([
+    [
+      "that ended with an older one which is no emergency",
+      [...fullPage.slice(0, 24), calmAt(1)],
+      emergencyAt(40),
+    ],
+    [
+      "that ended with an older emergency",
+      fullPage,
+      // Between the last two, so it is newer than the one that was last.
+      { ...emergencyAt(40), createdAt: createdAt(24.5) },
+    ],
+  ])(
+    "is called new when it was raised into the last slot of a page %s",
+    async (_case, first, raised) => {
+      const news = await checkList(first, [...fullPage.slice(0, 24), raised]);
+
+      expect(news).toBe(`${NEW}Old 40.`);
+    },
+  );
+
+  it("is not called new when it moved up from the next page", async () => {
+    const news = await checkList(fullPage, [
+      ...fullPage.slice(1),
+      emergencyAt(25),
+    ]);
+
+    expect(news).toBe("");
+  });
+
+  it.each([
+    [
+      "on top of a full page",
+      fullPage,
+      [request, ...fullPage.slice(0, 24)],
+      "",
+    ],
+    ["on a later page", [calmAt(1), calm], [calmAt(1), request], "page=2"],
+    ["below the others", [calmAt(1)], [calmAt(1), request], ""],
+    ["on a page that all changed", [calmAt(1)], [request], "page=2"],
+  ])("is called new %s", async (_case, first, then, search) => {
+    expect(await checkList(first, then, search)).toContain(NEW);
+  });
+
+  it("is not called new when the manager raised it", async () => {
+    const before = { ...assessed, id: "request-7" };
+    const raised = {
+      ...before,
+      status: "EMERGENCY" as const,
+      urgency: "EMERGENCY" as const,
+    };
+    const server = { current: before };
+    fake.request.mockImplementation((document: unknown) => {
+      if (document === ReviewMaintenanceRequestDocument) {
+        server.current = raised;
+
+        return Promise.resolve({ reviewMaintenanceRequest: raised });
+      }
+
+      return Promise.resolve(
+        document === ManagedMaintenanceRequestsDocument
+          ? page(1, [server.current])
+          : { managedMaintenanceRequest: server.current },
+      );
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const show = (view: ReactNode) =>
+      render(<QueryClientProvider client={client}>{view}</QueryClientProvider>);
+
+    const list = show(<ManagedRequestList />);
+    await screen.findByText("1 request");
+    list.unmount();
+    const detail = show(<ManagedRequestDetail id="request-7" />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Raise to emergency" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Yes, raise it" }));
+    await screen.findByText("Your decision is saved.");
+    detail.unmount();
+    show(<ManagedRequestList />);
+    await act(() => vi.advanceTimersByTimeAsync(100));
+
+    expect(screen.getByText(/Emergency ·/)).toBeTruthy();
+    expect(screen.queryByText(NEW)).toBeNull();
   });
 
   it.each([

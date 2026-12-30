@@ -13,7 +13,11 @@ import {
 } from "react";
 
 import { toApiError } from "@abriz/shared";
-import type { SafetyHazard, UnitFieldsFragment } from "@abriz/types";
+import {
+  CreatePhotoUploadDocument,
+  type SafetyHazard,
+  type UnitFieldsFragment,
+} from "@abriz/types";
 
 import { Button } from "~/components/ui/Button";
 import { Checkbox } from "~/components/ui/Checkbox";
@@ -21,6 +25,7 @@ import { Field } from "~/components/ui/Field";
 import { Input } from "~/components/ui/Input";
 import { Select } from "~/components/ui/Select";
 import { Textarea } from "~/components/ui/Textarea";
+import { apiClient } from "~/libs/api/client";
 import { EmergencyNotice } from "./EmergencyNotice";
 import {
   createSubmissionId,
@@ -31,10 +36,17 @@ import {
   type FormValues,
   type VisitRow,
 } from "./form-data";
-import { HAZARD_CHOICES } from "./labels";
+import { HAZARD_CHOICES, missingPhotosText } from "./labels";
+import { PhotoField } from "./PhotoField";
+import { REFUSED_PHOTO, usePhotoSending } from "./PhotoSending";
+import { usePhotoUploads } from "./PhotoUploads";
 import { SavedNotice } from "./SavedNotice";
 import { isTypingAgain } from "./typing";
-import { useSubmitRequest, type SubmitAnswer } from "./use-tenant-requests";
+import {
+  useSubmitRequest,
+  type SentForm,
+  type SubmitAnswer,
+} from "./use-tenant-requests";
 
 type Errors = Record<string, string>;
 
@@ -61,6 +73,7 @@ const FIELD_ORDER = [
   "reportedHazards",
   "unitId",
   "description",
+  "photoUploadIds",
   "visitWindows",
   "accessInstructions",
   "contactName",
@@ -82,7 +95,9 @@ const isShownAtControl = (name: string, visits: number, units: number) => {
   if (row !== undefined) return Number(row) < visits;
   if (name === "unitId") return units > 1;
 
-  return FIELD_ORDER.includes(name);
+  return FIELD_ORDER.includes(
+    name.startsWith("photoUploadIds.") ? "photoUploadIds" : name,
+  );
 };
 
 function Group({
@@ -194,23 +209,46 @@ function SendSummary({
   );
 }
 
-/** What to do about a form beside a saved request. */
-function savedAdvice(
-  content: string,
-  saved: string,
-  sending: string | undefined,
+/** What to do about a form beside a saved request, and what that one lacks. */
+function savedNotice(
+  saved: SubmitAnswer,
+  holds: (sent: SentForm) => boolean,
+  sending: SentForm | undefined,
+  hasAllPhotos: boolean,
 ): string {
-  if (content === saved) {
-    return "What is in the form has reached us. You do not need to send it again.";
+  const advice = savedAdvice(saved, holds, sending, hasAllPhotos);
+
+  return saved.missingPhotos === 0
+    ? advice
+    : `${advice} ${missingPhotosText(saved.missingPhotos)}`;
+}
+
+function savedAdvice(
+  saved: SubmitAnswer,
+  holds: (sent: SentForm) => boolean,
+  sending: SentForm | undefined,
+  hasAllPhotos: boolean,
+): string {
+  if (holds(saved)) {
+    // Not all that is in the form, when a photo is missing.
+    const what =
+      saved.missingPhotos === 0 && hasAllPhotos
+        ? "is in the form"
+        : "you wrote";
+
+    return `What ${what} has reached us. You do not need to send it again.`;
   }
   if (sending === undefined) {
     return "You changed the form since. Send it to report this too.";
   }
 
-  return content === sending
+  return holds(sending)
     ? "You changed the form since. It is being sent now."
     : "A report is being sent without what you changed after pressing Send. Send that afterwards.";
 }
+
+const createPhotoUpload = async () =>
+  (await apiClient.request(CreatePhotoUploadDocument, {})).createPhotoUpload;
 
 /** For a control whose error is the group's, not its own. */
 const invalidBy = (errorId: string | undefined) =>
@@ -220,8 +258,9 @@ export function RequestForm({
   units,
   noticeRef,
   saved,
-  contentRef,
+  holdsRef,
   onTyped,
+  onSend,
   onAnswer,
   onRefused,
 }: {
@@ -230,10 +269,12 @@ export function RequestForm({
   noticeRef: RefObject<HTMLElement | null>;
   /** An answer that came after giving up: what it sent is stored. */
   saved: SubmitAnswer | undefined;
-  /** Kept up to date with what the form would send. */
-  contentRef: RefObject<string>;
+  /** Kept up to date: whether the form holds nothing that a send did not have. */
+  holdsRef: RefObject<(sent: SentForm) => boolean>;
   /** The tenant entered something, which leaving the page would lose. */
   onTyped: () => void;
+  /** Send was pressed, whatever comes of it. */
+  onSend: () => void;
   onAnswer: (answer: SubmitAnswer) => void;
   /** The homes may not be what the form was filled in for, so load them again. */
   onRefused: () => void;
@@ -244,6 +285,7 @@ export function RequestForm({
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<Failure | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const photosNoteId = useId();
   const summaryRef = useRef<HTMLDivElement>(null);
   const slowRef = useRef<HTMLDivElement>(null);
   const nextVisitKey = useRef(1);
@@ -269,18 +311,27 @@ export function RequestForm({
   const content = JSON.stringify(
     toSubmission(values, submissionId, unitId, () => false).input,
   );
-  // Before any answer can arrive that has to compare it.
+  const uploads = usePhotoUploads(createPhotoUpload);
+  const photoSending = usePhotoSending(uploads, content);
+  const withoutPhotosRef = useRef(false);
+
+  // A photo that was chosen since a send is a change, as other text is.
+  const holds = (sent: SentForm) =>
+    sent.content === content && !photoSending.hasAddedTo(sent.chosenPhotos);
+  const contentRef = useRef(content);
+  // Before any answer can arrive that has to compare them.
   useLayoutEffect(() => {
     contentRef.current = content;
-  }, [content, contentRef]);
+    holdsRef.current = holds;
+  });
   // Only exactly what is saved is held back: a danger or a correction goes out.
-  const isSavedInForm = saved?.content === content;
+  const savedInForm = saved && holds(saved) ? saved : undefined;
 
   const submit = useSubmitRequest({
     onAnswer: (answer) => {
       // Out of date now: an earlier failure to send this very content and, when
       // the form holds it, one of a send that the form itself held back.
-      const isInForm = contentRef.current === answer.content;
+      const isInForm = holdsRef.current(answer);
       setFailure((current) =>
         current &&
         (current.sent === answer.content || (isInForm && !current.sent))
@@ -291,10 +342,26 @@ export function RequestForm({
       onAnswer(answer);
     },
     onError: (error, submission) => {
-      const { kind, fieldErrors, message } = toApiError(error);
+      const apiError = toApiError(error);
+      const { kind, fieldErrors, message } = apiError;
       const sent = submission.content;
-      if (Object.keys(fieldErrors).length > 0) {
-        setErrors(toFormErrors(fieldErrors, submission, values.visits));
+      const { storageDown, rest, gone } = photoSending.fail(
+        apiError,
+        sent,
+        submission.input.photoUploadIds,
+      );
+      if (storageDown) {
+        setErrors({ photoUploadIds: storageDown });
+        setFailure({ ...NOT_SENT, sent });
+      } else if (Object.keys(fieldErrors).length > 0) {
+        const atForm = toFormErrors(rest, submission, values.visits);
+        const atPhotos = [atForm.photoUploadIds, ...gone]
+          .filter(Boolean)
+          .join(" ");
+        setErrors({
+          ...atForm,
+          ...(atPhotos && { photoUploadIds: atPhotos }),
+        });
         setFailure({ ...NOT_SENT, sent });
       } else if (kind === "network" || kind === "server") {
         setFailure({ heading: UNCONFIRMED, message, sent });
@@ -311,7 +378,7 @@ export function RequestForm({
     if (isTypingAgain(from, contentRef.current !== content)) return;
     noticeRef.current?.scrollIntoView?.({ block: "start" });
     summaryRef.current?.focus({ preventScroll: true });
-  }, [noticeRef, contentRef]);
+  }, [noticeRef]);
   // Each attempt that fails sets a new object, also with the same words.
   useEffect(() => {
     if (failure) showSummary();
@@ -335,6 +402,15 @@ export function RequestForm({
   }, [isSlow]);
 
   const focusField = (name: string) => {
+    const [, photo] = REFUSED_PHOTO.exec(name) ?? [];
+    if (photo !== undefined) {
+      const rows = formRef.current?.querySelectorAll(
+        '[aria-label="Chosen photos"] > li',
+      );
+      rows?.[Number(photo)]?.querySelector("button")?.focus();
+
+      return;
+    }
     const control = name === "visitWindows" ? `${name}.0.startsAt` : name;
     formRef.current?.querySelector<HTMLElement>(`[name="${control}"]`)?.focus();
   };
@@ -406,7 +482,10 @@ export function RequestForm({
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (submit.isPending || isSavedInForm) return;
+    const isWithoutPhotos = withoutPhotosRef.current;
+    withoutPhotosRef.current = false;
+    if (submit.isPending || savedInForm) return;
+    onSend();
     const form = event.currentTarget;
     sendRef.current = { from: document.activeElement, content };
 
@@ -432,16 +511,32 @@ export function RequestForm({
 
         return control instanceof HTMLInputElement && control.validity.badInput;
       });
+    const submission = toSubmission(values, submissionId, unitId, isHalfTyped);
+    const photoUploadIds = photoSending.send(isWithoutPhotos);
     submit.mutate({
-      ...toSubmission(values, submissionId, unitId, isHalfTyped),
+      ...submission,
+      input: { ...submission.input, photoUploadIds },
       content,
+      chosenPhotos: uploads.photos.map(({ key }) => key),
     });
   };
 
+  // What is on its way, unless it is what is saved.
   const sending =
-    submit.isPending && submit.variables.content !== saved?.content
-      ? submit.variables.content
+    submit.isPending &&
+    !(
+      saved?.content === submit.variables.content &&
+      submit.variables.chosenPhotos.every((key) =>
+        saved.chosenPhotos.includes(key),
+      )
+    )
+      ? submit.variables
       : undefined;
+
+  const note = photoSending.note(
+    savedInForm?.photoUploadIds,
+    submit.isPending ? submit.variables.input.photoUploadIds : undefined,
+  );
 
   const textField = (
     name: "contactName" | "contactPhone" | "contactEmail",
@@ -477,11 +572,16 @@ export function RequestForm({
         saved={
           saved && {
             id: saved.request.id,
-            advice: savedAdvice(content, saved.content, sending),
+            advice: savedNotice(
+              saved,
+              holds,
+              sending,
+              photoSending.hasAll(saved.photoUploadIds),
+            ),
           }
         }
         failure={failure}
-        errors={errors}
+        errors={{ ...errors, ...photoSending.refused }}
         isAtControl={(name) =>
           isShownAtControl(name, values.visits.length, units.length)
         }
@@ -568,6 +668,32 @@ export function RequestForm({
         />
       </Field>
 
+      <PhotoField
+        uploads={{
+          ...uploads,
+          // Another choice of photos ends what was said about the last one.
+          add: (files) => {
+            clearErrors("photoUploadIds");
+
+            return uploads.add(files);
+          },
+          remove: (key) => {
+            clearErrors("photoUploadIds");
+            uploads.remove(key);
+          },
+        }}
+        error={errors.photoUploadIds}
+        // Without its photos, a repeat could be stored a second time.
+        onSendWithout={
+          photoSending.isRepeat
+            ? undefined
+            : () => {
+                withoutPhotosRef.current = true;
+                formRef.current?.requestSubmit();
+              }
+        }
+      />
+
       <Group
         legend="When can someone visit?"
         hint={
@@ -650,10 +776,16 @@ export function RequestForm({
       <Button
         type="submit"
         className="w-full"
-        disabled={submit.isPending || isSavedInForm}
+        disabled={submit.isPending || Boolean(savedInForm)}
+        aria-describedby={note ? photosNoteId : undefined}
       >
         {submit.isPending ? "Sending…" : "Send request"}
       </Button>
+      {note && (
+        <p id={photosNoteId} className="text-sm font-medium">
+          {note}
+        </p>
+      )}
       {/* Below the button, so that it does not push the button out of view. */}
       <div ref={slowRef} role="status">
         {isSlow && (

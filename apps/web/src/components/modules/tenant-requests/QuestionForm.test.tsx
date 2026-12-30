@@ -61,6 +61,7 @@ const stored = (
     propertyAddress: "1 Test Street",
   },
   description: "The tap drips.",
+  photos: [],
   visitWindows: [],
   permissionToEnter: true,
   contactName: "Test Tenant",
@@ -320,8 +321,8 @@ describe("the tenant's questions", () => {
     expect(sendButton().disabled).toBe(false);
   });
 
-  /** The first send is given up on, then the same answers go out again. */
-  const sendTwice = async () => {
+  /** The first send is given up on, then the answers go out again. */
+  const sendTwice = async (changed?: string) => {
     const first = held();
     const second = held();
     await open([first.answer, second.answer]);
@@ -329,6 +330,7 @@ describe("the tenant's questions", () => {
     type("The kitchen.");
     await send();
     await wait(30_000);
+    if (changed) type(changed);
     await send();
 
     return { first, second };
@@ -369,6 +371,20 @@ describe("the tenant's questions", () => {
       expect(document.activeElement).toBe(guidance());
     },
   );
+
+  it("drops the words about a change once the change has arrived", async () => {
+    const { first, second } = await sendTwice("The kitchen. It smells of gas.");
+    first.give(later("EMERGENCY", "10"));
+    await wait(100);
+    expect(screen.getByText(/has not reached anybody/)).toBeTruthy();
+    second.give(later("EMERGENCY", "11"));
+    await wait(100);
+
+    expect(screen.queryByText(/has not reached anybody/)).toBeNull();
+    expect(
+      screen.getByText("Your request is marked as an emergency."),
+    ).toBeTruthy();
+  });
 
   it("does not move the focus when choosing an answer clears an error", async () => {
     await open([

@@ -52,6 +52,7 @@ const unsure: ManagedRequestFieldsFragment = {
     propertyName: "Test House",
     propertyAddress: "1 Test Street",
   },
+  photos: [],
   visitWindows: [],
   triage: {
     category: "PLUMBING",
@@ -577,6 +578,55 @@ describe("the manager's decision", () => {
       "nothing left to decide",
     );
     expect(form()).toBeNull();
+  });
+
+  const closedByRule: Partial<ManagedRequestFieldsFragment> = {
+    status: "EMERGENCY",
+    urgency: "EMERGENCY",
+    safetyRules: ["SPARKS"],
+    reviewReason: null,
+    reviewable: false,
+  };
+
+  it("leaves a manager who is only reading where they are", async () => {
+    const reload = await open();
+    await reload(closedByRule);
+
+    expect(screen.getByText(REPLACED)).toBeTruthy();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("leaves the focus alone once the manager has left the form", async () => {
+    const reload = await open();
+    select("Category").focus();
+    select("Category").blur();
+    await reload(closedByRule);
+
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("moves on to the notice when a rule takes the urgency field away", async () => {
+    const reload = await open();
+    select("Urgency").focus();
+    await reload({ ...ruled, updatedAt: LATER });
+
+    expect(document.activeElement).toBe(
+      screen.getByText(REPLACED).parentElement,
+    );
+    expect(screen.getByText(REPLACED).textContent).toContain(
+      "A safety rule made it an emergency, so its urgency cannot be lowered.",
+    );
+  });
+
+  it("does not lose the focus at a second change", async () => {
+    const reload = await open();
+    await reload({ ...ruled, updatedAt: LATER });
+    select("Category").focus();
+    await reload(closedByRule);
+
+    expect(document.activeElement).toBe(
+      screen.getByText(REPLACED).parentElement,
+    );
   });
 
   const WITHDRAWN = /changed while you were being asked, so nothing was sent/;

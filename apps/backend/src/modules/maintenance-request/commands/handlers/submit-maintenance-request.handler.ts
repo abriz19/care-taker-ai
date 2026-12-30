@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Logger,
   NotFoundException,
+  UnauthorizedException,
   UnprocessableEntityException,
 } from "@nestjs/common";
 import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
@@ -26,6 +27,12 @@ import {
   assertVisitWindows,
   usableVisitWindows,
 } from "../../services/assert-visit-windows";
+import {
+  assertAllKept,
+  PHOTO_LIMITS_MS,
+  RequestPhotosService,
+  type CheckedPhotos,
+} from "../../services/request-photos.service";
 import { submissionKey } from "../../services/submission-key";
 import {
   TenantRequestService,
@@ -51,6 +58,7 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
     private readonly prismaService: PrismaService,
     private readonly userAccess: UserAccessService,
     private readonly tenantRequests: TenantRequestService,
+    private readonly photos: RequestPhotosService,
   ) {}
 
   async execute({
@@ -75,6 +83,7 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
     } catch (error) {
       // Ordinary answers: no access, or input the tenant can correct.
       if (
+        error instanceof UnauthorizedException ||
         error instanceof ForbiddenException ||
         error instanceof UnprocessableEntityException ||
         (error instanceof NotFoundException && !hasAccess)
@@ -128,8 +137,26 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
       visitWindows: usableVisitWindows(payload.visitWindows, now),
     };
 
+    // Made here because the key of the triage task contains it.
+    const requestId = randomUUID();
+    const isDanger = hits.length > 0;
+    const photos = await this.photos.keep(
+      tenantUserId,
+      requestId,
+      payload.photoUploadIds,
+      isDanger ? PHOTO_LIMITS_MS.emergency : PHOTO_LIMITS_MS.submit,
+    );
+    if (!isDanger && photos.skipped.length > 0) {
+      // The same submit can have been stored meanwhile, with its photos.
+      const twin = await this.tenantRequests.find(tenantUserId, {
+        submissionId,
+      });
+      if (twin) return twin;
+      assertAllKept(photos);
+    }
+
     try {
-      return await this.create(tenantUserId, request, hits);
+      return await this.create(tenantUserId, requestId, request, photos, hits);
     } catch (error) {
       if (!isRepeatedSubmission(error)) throw error;
     }
@@ -145,12 +172,11 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
 
   private create(
     tenantUserId: string,
+    requestId: string,
     request: SubmitMaintenanceRequestPayload,
+    photos: CheckedPhotos,
     hits: SafetyHit[],
   ): Promise<TenantRequest> {
-    // Made here because the key of the triage task contains it.
-    const requestId = randomUUID();
-
     return this.prismaService.$transaction(async (tx) => {
       const { id, status } = await tx.maintenanceRequest.create({
         data: {
@@ -172,13 +198,20 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
               endsAt,
             })),
           },
+          photos: { create: photos.kept },
           tasks: { create: triageTask(requestId, 1) },
           activities: {
-            create: {
-              type: ActivityType.SUBMITTED,
-              actorUserId: tenantUserId,
-              toStatus: RequestStatus.SUBMITTED,
-            },
+            create: [
+              {
+                type: ActivityType.SUBMITTED,
+                actorUserId: tenantUserId,
+                toStatus: RequestStatus.SUBMITTED,
+              },
+              ...photos.skipped.map(({ position, problem }) => ({
+                type: ActivityType.PHOTO_SKIPPED,
+                note: `Photo ${position}: ${problem}`,
+              })),
+            ],
           },
         },
         select: { id: true, status: true },

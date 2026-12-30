@@ -176,12 +176,13 @@ export function QuestionForm({
       );
       setErrors({});
       setFailure(undefined);
-      // The answer to an earlier send must not take an emergency back.
-      setSent((current) =>
-        current?.isEmergency
-          ? current
-          : { isChanged, isEmergency: request.status === "EMERGENCY" },
-      );
+      // The answer to an earlier send must not take an emergency back. Whether
+      // something is still unsent is as of the latest answer.
+      setSent((current) => ({
+        isChanged,
+        isEmergency:
+          current?.isEmergency === true || request.status === "EMERGENCY",
+      }));
       if (!isChanged) {
         setValues({});
         setHeld(undefined);

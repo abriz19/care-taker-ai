@@ -112,6 +112,7 @@ describe.each([
       MyMaintenanceRequests: [home.tenant],
       MyMaintenanceRequest: [home.tenant, { id }],
       MyMaintenanceRequestStatus: [home.tenant, { id }],
+      CreatePhotoUpload: [home.tenant],
       SubmitMaintenanceRequest: [home.tenant, { input: inputFor(home.unit) }],
       ManagedMaintenanceRequests: [home.manager, { page: 1 }],
       ManagedMaintenanceRequest: [home.manager, { id }],

@@ -12,7 +12,7 @@ apps/mobile ─┘        @abriz/types (contract)
 
 - `src/modules/<feature>`: one Nest module per feature.
 - `src/shared/<entity>`: code several features need. Create it when the first case appears.
-- `src/infrastructure/<concern>`: AI, auth, errors, GraphQL, logging, Prisma, validation. No business logic.
+- `src/infrastructure/<concern>`: AI, auth, errors, GraphQL, logging, Prisma, storage, validation. No business logic.
 - `src/config`: validated environment.
 
 Imports only go down this list, and `src/config` may be used anywhere.
@@ -41,7 +41,7 @@ A `DateTime` input needs a UTC offset or `Z`, and its `Date` field needs `@IsDat
 Gemini assesses every request for the manager. `AiClient` in `src/infrastructure/ai` makes one call per attempt. The worker in `modules/maintenance-request/worker` does the rest.
 
 - **The queue is a table.** The submit writes the request and its `scheduled_tasks` row in one transaction. The worker runs inside the backend and starts when the server listens, so tests and scripts never run it. Several processes can run at once.
-- **A claim is a short transaction** that raises `attempts` and sets `locked_until` to two minutes ahead. The AI call happens outside any transaction and ends after 45 seconds. A process that dies leaves the claim, and another one takes it over when the lock ends. An orderly stop releases it at once.
+- **A claim is a short transaction** that raises `attempts` and sets `locked_until` to two minutes ahead. The photo downloads, at most 15 seconds, and the AI call, at most 45 seconds, happen outside any transaction. A process that dies leaves the claim, and another one takes it over when the lock ends. An orderly stop releases it at once.
 - **Tenants take turns.** First and quick attempts come before hourly ones. Then the request goes first whose tenant sent the fewest requests in the 24 hours before it.
 - **The result is a second transaction.** It locks the request row and checks that `attempts`, the round and the status are still those of the claim. A late answer is dropped.
 - **Nothing gets stuck.** Every request gets a result, or a `reviewReason` that the manager sees. Once a minute the worker adds a task to requests that have none. The retries depend on the failure:
@@ -49,6 +49,7 @@ Gemini assesses every request for the manager. `AiClient` in `src/infrastructure
   | Failure                         | Quick attempts          | Then                                                  |
   | ------------------------------- | ----------------------- | ----------------------------------------------------- |
   | Network, timeout, 408, 429, 5xx | 3, after 30 s and 2 min | `AI_UNAVAILABLE`, then hourly, 24 times               |
+  | A photo cannot be read          | 3, without a call       | `AI_UNAVAILABLE`, then hourly, 24 times               |
   | Other 4xx                       | 1                       | `AI_UNAVAILABLE`, then hourly, 24 times               |
   | No `GEMINI_API_KEY`             | 1, without a call       | `AI_NOT_CONFIGURED`, then hourly until there is a key |
   | Answer cannot be understood     | 3                       | `AI_INVALID_OUTPUT`, end                              |
@@ -60,8 +61,23 @@ Gemini assesses every request for the manager. `AiClient` in `src/infrastructure
 - **A rule beats the AI.** `decideTriage` looks at the fired rules first, so an answer can raise a request to `EMERGENCY` but never lower one.
 - **Retry and lock times use the database clock, in SQL**, because the clocks of the servers can differ.
 - **Every database session runs in UTC.** `PrismaService` sets it, because Prisma's adapter reads and writes times as if it were so. Without it, times are hours off from `now()` when the PostgreSQL server uses another zone.
-- **Data sent to Google** is the description, the ticked hazards and the answered questions, with storage switched off. A tenant can still type personal data into the description. Only managers see text written by the AI.
+- **Data sent to Google** is the description, the ticked hazards, the answered questions and the photos, with storage switched off. A tenant can still type personal data into the description, or photograph it. Only managers see text written by the AI.
 - **No server variable can redirect or print that data.** The address of Google is fixed in `AiClient`, and `ai.config.ts` removes `GOOGLE_GENAI_DEBUG`. Logs hold ids, the kind of failure and the HTTP status.
+
+### Photos
+
+A request can have up to three photos, as JPEG of at most 4 MB. They lie in a private Cloud Storage bucket (`ObjectStorage` in `src/infrastructure/storage`), and the database holds their place, size and position. `RequestPhotosService` has all the steps, and none runs inside a transaction.
+
+- **The browser makes the JPEG**, at most 2048 pixels on the longer side and without metadata, so without the place where it was taken. The backend keeps the bytes as they were uploaded: whoever bypasses the form can store a larger picture, or one with a place in it.
+- **The browser uploads straight to the bucket.** `createPhotoUpload` signs a link that takes one JPEG for 10 minutes, under `uploads/<user id>/`. That id comes from the token, so nobody can submit another person's upload. The bucket deletes `uploads/` after a day.
+- **The submit copies first and checks the copy.** The browser can still replace its upload, but it can never write to `photos/`. Size and first bytes are read from the copy.
+- **Nothing but the bytes comes from the upload.** Whoever bypasses the form can send more headers with the PUT, such as a file name. The copy names all its metadata itself, and a copy that Google does not finish in one request counts as failed. Read links also fix the type and that the photo is shown, not saved. To confirm on the real bucket, because the tests only see what is sent: PUT a photo with an additional `Content-Disposition`, `Content-Encoding` and `x-goog-meta-` header, submit it, and look at the metadata of the kept photo and at the headers its link returns.
+- **A request that can wait has all its photos or is refused.** Each photo that is missing, too large or no JPEG has an error of its own at `photoUploadIds.<index>`, counted from 0 as sent. When the storage does not answer within 15 seconds, the tenant is told that the request can go without photos.
+- **An emergency is never refused for a photo.** The photos that work are kept, and each of the others leaves a `PHOTO_SKIPPED` entry for the manager. Copies get 2.5 seconds and links 2, so the storage holds up the guidance for less than 5 seconds.
+- **A repeated submit is answered before any copy.** The upload ids are part of what makes it a repeat. Copies of a submit that fails later, or that loses against its twin, stay in the bucket without a request.
+- **Links are signed when somebody asks for `photos` of one request**, after the check that they may read it, and work for 10 minutes. Lists have no links. Without the storage `url` is null and the page still works.
+- **The AI assesses a request with all its photos or not at all.** The worker loads them before the call. A photo that cannot be read counts as a failed attempt, so the manager learns of it instead of getting an assessment without it.
+- **When the storage is down or `STORAGE_BUCKET` is empty**, requests without photos work as always, because they never touch it. Logs hold the request id and the kind of failure, never a place or a link.
 
 ### Questions and decisions
 

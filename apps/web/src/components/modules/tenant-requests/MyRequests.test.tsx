@@ -44,6 +44,7 @@ const stored = (
     propertyAddress: "1 Test Street",
   },
   description: "The tap drips.",
+  photos: [],
   visitWindows: [],
   permissionToEnter: true,
   contactName: "Test Tenant",
@@ -305,5 +306,19 @@ describe("the tenant's requests", () => {
         "The status could not be updated. It will be tried again.",
       ),
     ).toBeTruthy();
+  });
+
+  it("does not promise to try again when the sign-in is refused", async () => {
+    vi.useFakeTimers();
+    fake.request.mockImplementation((document: unknown) =>
+      document === MyMaintenanceRequestStatusDocument
+        ? Promise.reject(new ApiError("unauthorized", "Sign in to continue."))
+        : Promise.resolve({ myMaintenanceRequest: stored("SUBMITTED") }),
+    );
+    renderWithClient(<RequestDetail id="request-1" />);
+    await wait(31_000);
+
+    expect(screen.getByText("Received")).toBeTruthy();
+    expect(screen.queryByText(/It will be tried again/)).toBeNull();
   });
 });

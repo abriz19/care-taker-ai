@@ -213,6 +213,26 @@ describe("maintenance request contract", () => {
         { reportedHazards: ["FIRE", "FIRE"] },
         "reportedHazards",
       ],
+      [
+        "a fourth photo",
+        { photoUploadIds: Array.from({ length: 4 }, () => randomUUID()) },
+        "photoUploadIds",
+      ],
+      [
+        "the same photo twice",
+        {
+          photoUploadIds: [
+            "3f0f5f0e-6c3b-4f0e-9d39-0d6a5b1f7a11",
+            "3F0F5F0E-6C3B-4F0E-9D39-0D6A5B1F7A11",
+          ],
+        },
+        "photoUploadIds",
+      ],
+      [
+        "a photo id that is not a UUID",
+        { photoUploadIds: ["../1"] },
+        "photoUploadIds",
+      ],
       ["no visit window", { visitWindows: [] }, "visitWindows"],
       [
         "a submission id that is not a UUID",
@@ -861,7 +881,8 @@ describe("maintenance request contract", () => {
         tenant,
         `mutation { submitMaintenanceRequest(input: {
           submissionId: "${randomUUID()}", unitId: "${unit}",
-          description: "The tap drips.", reportedHazards: [], permissionToEnter: true,
+          description: "The tap drips.", photoUploadIds: [], reportedHazards: [],
+          permissionToEnter: true,
           contactName: "Alex", contactPhone: "555 0100",
           visitWindows: [{ startsAt: "2030-01-01T09:00:00", endsAt: "2030-01-01T10:00:00Z" }]
         }) { id } }`,

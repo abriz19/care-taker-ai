@@ -14,6 +14,7 @@ const form: SubmitMaintenanceRequestPayload = {
   submissionId: "3f0f5f0e-6c3b-4f0e-9d39-0d6a5b1f7a11",
   unitId: "8d1f8b8a-93a5-4d6b-8a51-0f2f3a9c1b22",
   description: "The kitchen tap drips.",
+  photoUploadIds: [],
   reportedHazards: [SafetyHazard.FIRE, SafetyHazard.GAS_LEAK],
   visitWindows: [morning, evening],
   permissionToEnter: true,
@@ -22,7 +23,29 @@ const form: SubmitMaintenanceRequestPayload = {
   contactPhone: "555 0100",
 };
 
+const PHOTO = "5b8f3c52-0c0a-4a53-9b0e-2f1f6c7d8e90";
+const OTHER_PHOTO = "c1d2e3f4-0c0a-4a53-9b0e-2f1f6c7d8e91";
+
 describe("submissionKey", () => {
+  it("is still the key that was stored before there were photos", () => {
+    expect(submissionKey(form)).toBe("11d0292c-d4a1-8e84-8a93-e2c6b11bc492");
+  });
+
+  it("depends on the photos and their order, not on the case of their ids", () => {
+    const keyOf = (...photoUploadIds: string[]) =>
+      submissionKey({ ...form, photoUploadIds });
+
+    expect(
+      new Set([
+        keyOf(),
+        keyOf(PHOTO),
+        keyOf(PHOTO, OTHER_PHOTO),
+        keyOf(OTHER_PHOTO, PHOTO),
+      ]).size,
+    ).toBe(4);
+    expect(keyOf(PHOTO.toUpperCase())).toBe(keyOf(PHOTO));
+  });
+
   it("is a UUID and not the form's id", () => {
     expect(submissionKey(form)).toMatch(
       /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,

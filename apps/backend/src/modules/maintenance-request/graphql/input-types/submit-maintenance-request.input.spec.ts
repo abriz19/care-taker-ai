@@ -13,6 +13,7 @@ const valid = {
   submissionId: "3f0f5f0e-6c3b-4f0e-9d39-0d6a5b1f7a11",
   unitId: "8d1f8b8a-93a5-4d6b-8a51-0f2f3a9c1b22",
   description: "The kitchen tap drips.",
+  photoUploadIds: [],
   reportedHazards: [],
   visitWindows: [visit],
   permissionToEnter: true,

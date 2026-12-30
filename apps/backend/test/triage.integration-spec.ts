@@ -6,10 +6,12 @@ import type { Prisma, RequestStatus } from "@prisma/client";
 import { NEVER } from "rxjs";
 
 import { AiError } from "@infrastructure/ai";
+import { RequestPhotosService } from "../src/modules/maintenance-request/services/request-photos.service";
 import { TriageQueue } from "../src/modules/maintenance-request/worker/triage-queue.service";
 import { TriageWorker } from "../src/modules/maintenance-request/worker/triage-worker.service";
 import {
   aiAnswer,
+  aiConfigWith,
   codeOf,
   createFakeAi,
   createHarness,
@@ -50,10 +52,16 @@ describe("triage", () => {
   let worker: TriageWorker;
 
   const workers: TriageWorker[] = [];
+  const createWorker = () =>
+    new TriageWorker(
+      new TriageQueue(harness.prisma()),
+      ai,
+      harness.get(RequestPhotosService),
+      { listen$: NEVER } as unknown as HttpAdapterHost,
+      aiConfigWith(),
+    );
   const newWorker = () => {
-    const created = new TriageWorker(new TriageQueue(harness.prisma()), ai, {
-      listen$: NEVER,
-    } as unknown as HttpAdapterHost);
+    const created = createWorker();
     workers.push(created);
 
     return created;
@@ -65,7 +73,7 @@ describe("triage", () => {
   beforeAll(async () => {
     await harness.start();
     queue = harness.get(TriageQueue);
-    worker = harness.get(TriageWorker);
+    worker = createWorker();
   });
   beforeEach(async () => {
     replies.clear();

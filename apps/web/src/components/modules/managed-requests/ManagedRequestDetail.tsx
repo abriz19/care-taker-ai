@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 
 import type { ManagedRequestFieldsFragment, ReviewReason } from "@abriz/types";
 
+import { RequestPhotos } from "~/components/modules/tenant-requests/RequestPhotos";
 import { Card } from "~/components/ui/Card";
 import { listUrl, parseFilters } from "./filters";
 import {
@@ -251,7 +252,7 @@ function NewEmergency({
     .find(({ toStatus }) => toStatus === "EMERGENCY")?.type;
 
   return (
-    <div aria-live="assertive">
+    <div aria-live="assertive" aria-atomic="true">
       {isEmergency && wasCalm && raisedBy !== "MANAGER_REVIEWED" && (
         <p className="rounded-lg border-2 border-red-700 bg-red-50 p-4 font-semibold text-red-800">
           This request became an emergency while you had it open.
@@ -313,6 +314,11 @@ function Request({ request }: { request: ManagedRequestFieldsFragment }) {
       <Section title="Description">
         <p className="whitespace-pre-wrap break-words">{request.description}</p>
       </Section>
+      {request.photos.length > 0 && (
+        <Section title="Photos">
+          <RequestPhotos photos={request.photos} />
+        </Section>
+      )}
       <AiSuggestion request={request} />
       <Questions request={request} />
       <ReviewForm key={request.id} request={request} />

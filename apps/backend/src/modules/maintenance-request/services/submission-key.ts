@@ -15,6 +15,11 @@ export function submissionKey(
     submissionId: payload.submissionId.toLowerCase(),
     unitId: payload.unitId.toLowerCase(),
     description: payload.description,
+    // Left out when there are none, so that the keys from before photos stay the same.
+    photoUploadIds:
+      payload.photoUploadIds.length > 0
+        ? payload.photoUploadIds.map((id) => id.toLowerCase())
+        : undefined,
     reportedHazards: [...payload.reportedHazards].sort(),
     visitWindows: payload.visitWindows
       .map(({ startsAt, endsAt }) => [startsAt.getTime(), endsAt.getTime()])
