@@ -8,13 +8,16 @@ import type { Across } from "./safety-rules";
 
 export const CARBON_MONOXIDE = String.raw`carbon[ -]?mon\w{0,3}x\w{0,4}`;
 export const DEVICE = "(?:alarm|detector|sensor|monitor|sounder)s?";
+/** What else people call the carbon monoxide alarm: "the carbon thing", "the monoxide warning". */
+const CO_DEVICE_WORD =
+  "(?:alarm|detector|sensor|monitor|sounder|warning|meter|thing|box|unit|device|machine)s?";
 // People often say CO2 or carbon dioxide for the carbon monoxide alarm.
-const CO_DEVICE = `(?:${CARBON_MONOXIDE}|carbon[ -]?dioxide|co(?:[ -]?2)?)[ -]?${DEVICE}`;
+const CO_DEVICE = `(?:${CARBON_MONOXIDE}|(?<!carbon[ -]?)monoxide|carbon[ -]?dioxide|carbon|co(?:[ -]?2)?)[ -]?${CO_DEVICE_WORD}`;
 export const SMOKE_DEVICE = `(?:smoke|fire|heat)[ -]?${DEVICE}`;
 /** "The detector in the hall": taken for a smoke detector unless it is named as another kind. */
-export const BARE_DETECTOR = String.raw`(?<!\b(?:motion|leak|water|metal|gas|co|co ?2|monoxide|dioxide)[ -])detectors?`;
+export const BARE_DETECTOR = String.raw`(?<!\b(?:motion|leak|water|metal|gas|co|co ?2|carbon|monoxide|dioxide)[ -])detectors?`;
 /** An alarm nobody named may be the smoke alarm. Named kinds are another report or have their own rule. */
-export const UNNAMED_ALARM = String.raw`(?<!\b(?:car'?s?|van|vehicle|burglar|intruder|security|door|fridge|freezer|clock|smoke|fire|heat|gas|co|co ?2|monoxide|dioxide)[ -])alarms?(?![ -]?clock| (?:on|in|of) (?:(?:the|my|our) )?(?:car|van|door|fridge)\b)`;
+export const UNNAMED_ALARM = String.raw`(?<!\b(?:car'?s?|van|vehicle|burglar|intruder|security|door|fridge|freezer|clock|smoke|fire|heat|gas|co|co ?2|carbon|monoxide|dioxide)[ -])alarms?(?![ -]?clock| (?:on|in|of) (?:(?:the|my|our) )?(?:car|van|door|fridge)\b)`;
 
 const OTHER_THING =
   "washing machine|washer|(?:tumble )?dryer|dishwasher|tap|toilet|cistern|shower|bath|sink|fridge|freezer|oven|cooker|hob|microwave|kettle|boiler|heating|heater|radiator|fan|extractor|phone|doorbell|buzzer|intercom|tv|television|radio|computer|timer|pump|gutter|pipe|tank|dog|baby|neighbou?rs?";
@@ -53,17 +56,17 @@ export const CLEAR_ACTIVITY = String.raw`${NOT_OTHER}(?:${SOUNDING}|${UNSTOPPABL
 export const UNNAMED_ACTIVITY = String.raw`${NOT_OTHER}(?:${SOUNDING}|${WILD}|${LOUD_BEEPING}|(?:${UNSTOPPABLE})(?!.{0,15}\b(?:chirp\w*|every)\b))`;
 export const ALARM_ACTIVE = String.raw`${CLEAR_ACTIVITY}|${NOT_OTHER}(?:loud\w*|non[ -]?stop|constant\w*|continuous\w*)`;
 /** A gas or carbon monoxide alarm that does anything at all counts. */
-export const ANY_ACTIVITY = String.raw`${ALARM_ACTIVE}|${NOT_OTHER}(?:(?<!\b(?:does not|doesn't|doesnt|will not|won't|wont) )beep\w*|chirp\w*|alert\w*|flash\w*|blink\w*|alarm(?:ed|ing)|red light|(?:shows?|showing|reads?|reading) \d+|ppm)`;
+export const ANY_ACTIVITY = String.raw`${ALARM_ACTIVE}|${NOT_OTHER}(?:(?<!\b(?:does not|doesn't|doesnt|will not|won't|wont) )beep\w*|peep\w*|chirp\w*|alert\w*|flash\w*|blink\w*|alarm(?:ed|ing)|red light|(?:shows?|showing|says?|reads?|reading) \d+|ppm)`;
 
 /** An alarm named by its label too: "the alarm by the boiler says CO". */
-export const NAMED_CO = String.raw`${CO_DEVICE}|${DEVICE}(?: [\w']+){0,4}? (?:says|labelled|marked|reads) (?:co2?|${CARBON_MONOXIDE})`;
+export const NAMED_CO = String.raw`${CO_DEVICE}|${DEVICE}(?: [\w']+){0,4}? (?:says|labelled|marked|reads|for) (?:co2?|${CARBON_MONOXIDE})`;
 /** Upkeep or absence, as opposed to an alarm doing something. */
 export const UPKEEP = String.raw`batter(?:y|ies)|fit(?:s|ted|ting)?|install\w*|replac\w*|test(?:s|ed|ing)?|expir\w*|missing|check(?:s|ed|ing)?|servic\w*|certificate|due(?! to\b)|broken|faulty|dusty|out of date|(?:(?:can|could|would) (?:someone|somebody|anyone|you) (?:please )?|please )look at|where(?: is|'s)|(?:we|i) need|there(?: is|'s| are) no|(?:not|isn't|isnt) on|(?:not|isn't|isnt|doesn't|doesnt|stopped) work(?:s|ing)?|(?:can|could|may) (?:we|i) (?:have|get) (?:(?:a|an|another) )?(?:new )?(?=${CO_DEVICE})`;
 /** "Downstairs", "in the hall", "on the landing ceiling". The article keeps "on in the hall" out. */
-const PLACE = String.raw`(?: (?:upstairs|downstairs|outside|overhead)| (?:in|on|by|near|at|above|below|beside|outside|inside|under|next to) (?:the|my|our|a|each|every) (?:[a-z']+ ){0,2}?(?:hall(?:way)?|corridor|landing|kitchen|bedroom|bathroom|lounge|(?:living )?room|office|stairs|stairwell|porch|basement|cellar|attic|ceiling|wall|door|window|bed|corner|boiler|cooker|oven|heater|fridge|fireplace|cupboard|flat|house|apartment|loft|garage))`;
-/** The whole clause says only that there is one, or where it is. */
+const PLACE = String.raw`(?: (?:upstairs|downstairs|outside|overhead)| (?:in|on|by|near|at|above|below|beside|outside|inside|under|next to) (?:the|my|our|this|a|each|every) (?:[a-z']+ ){0,2}?(?:hall(?:way)?|corridor|landing|kitchen|bedroom|bathroom|lounge|(?:living )?room|office|stairs|stairwell|porch|basement|cellar|attic|ceiling|wall|door|window|bed|corner|boiler|cooker|oven|heater|fridge|fireplace|cupboard|flat|house|apartment|loft|garage))`;
+/** The whole clause says only that there is one, or where it is, or asks whether there is. */
 export const CO_STATEMENT = new RegExp(
-  String.raw`^(?:(?:and|also|so) )*(?:(?:there(?: is|'s| are)|(?:we|i) have(?: got)?|(?:we|i)'ve got) (?:(?:a|an|one|two|the) )?(?:${CO_DEVICE})(?:${PLACE})*|(?:(?:the|a|our|my) )?(?:${CO_DEVICE}) (?:is|are)(?:${PLACE})+)$`,
+  String.raw`^(?:(?:and|also|so) )*(?:(?:(?:is|are) there|(?:do|does|did) (?:we|i|you|(?:the|this|my|our) \w+) (?:have|need)) (?:(?:a|an|any) )?(?:${CO_DEVICE})(?:${PLACE})*|(?:there(?: is|'s| are)|(?:we|i) have(?: got)?|(?:we|i)'ve got) (?:(?:a|an|one|two|the) )?(?:${CO_DEVICE})(?:${PLACE})*|(?:(?:the|a|our|my) )?(?:${CO_DEVICE}) (?:is|are)(?:${PLACE})+)$`,
 );
 
 /** These mean something only with the alarm as their subject: "the heating came on" does not. */
@@ -144,6 +147,8 @@ export function joins(
   switch (within) {
     case "text":
       return true;
+    case "nearby":
+      return signAt >= contextAt && signAt - contextAt <= 2;
     // "neighbours" and "sentence" leave a single clause to the patterns.
     case "neighbours":
       return beside;

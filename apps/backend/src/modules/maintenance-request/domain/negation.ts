@@ -35,7 +35,7 @@ const CLAUSE_END = /[,:]|\bbut\b|\bhowever\b/;
 const WORD = /[\p{L}\p{N}'_]+/gu;
 
 const NEGATOR =
-  /^(?:no|not|never|without|neither|nothing|cannot|cant|wont|isnt|arent|dont|doesnt|didnt|wasnt|werent|havent|hasnt|hadnt|[a-z]*n't)$/;
+  /^(?:no|not|never|without|neither|nobody|nothing|cannot|cant|wont|isnt|arent|dont|doesnt|didnt|wasnt|werent|havent|hasnt|hadnt|[a-z]*n't)$/;
 
 const vocabulary = (words: string) => new Set(words.split(" "));
 
@@ -54,7 +54,7 @@ export const SCOPE_WORDS = vocabulary(
 
 /** In that place only as part of a list, as in "no smoke or sparks". Elsewhere "no light sparks in the socket" is a report. */
 export const LISTED_NOUNS = vocabulary(
-  "gas smoke fire flame flames spark sparks leak leaks flooding sewage crack cracks cracking headache headaches dizziness nausea",
+  "gas smoke fire flame flames spark sparks leak leaks flooding sewage crack cracks cracking headache headaches dizziness nausea ill sick dizzy unwell",
 );
 
 /** What the rest of the line may consist of, besides the words above and the negators. */
@@ -65,7 +65,7 @@ export const LINE_WORDS = vocabulary(
     "leaking sparking flood floods flooded water burning collapse collapsed shock shocks exposed electric problem problems issue issues",
     "co co2 carbon monoxide dioxide alarm alarms detector detectors sensor sensors monitor monitors",
     "wire wires wiring cable cables socket sockets outlet outlets plug plugs switch switches light lights pipe pipes ceiling ceilings wall walls floor roof",
-    "kitchen bathroom bedroom room rooms hall hallway lounge living flat apartment house home building basement cellar attic loft garage garden yard stairs stairwell landing toilet shower bath sink cupboard cooker oven hob boiler",
+    "kitchen bathroom bedroom room rooms hall hallway lounge living flat apartment house home building basement cellar attic loft garage garden yard stairs stairwell landing balcony railing railings toilet shower bath sink cupboard cooker oven hob boiler",
   ].join(" "),
 );
 
@@ -93,7 +93,8 @@ const TAKES_BACK = new RegExp(
     // Not "only a blocked sink", which names what it is instead.
     String.raw`\bonly\b(?! (?:a|an) (?!little\b|bit\b|slight\b|faint\b|small\b|tiny\b|whiff\b))`,
     String.raw`\bit(?:'s|s| is| was| comes| came)? (?:coming|in|on|at|from|by|near|under|behind|upstairs|downstairs|outside|inside|around|everywhere|all over)\b`,
-    String.raw`\b(?:can|could|does|do|did|is|are|am|was|were|has|have)$`,
+    // "An" before these words is a mistyped "and", not the article.
+    String.raw`\b(?:can|could|does|do|did|is|are|am|was|were|has|have)(?=$| and\b| an (?:no|nobody|now|there|my|the|we)\b)`,
   ].join("|"),
 );
 
@@ -139,16 +140,26 @@ export function readClauses(
 }
 
 function isQuestion(words: Word[], index: number): boolean {
-  const start = words.findIndex(({ text }) => !OPENERS.has(text));
+  // "Nobody at home is there not a smell of gas", run together.
+  if (
+    /^(?:there|it|we)$/.test(words[index - 1]?.text ?? "") &&
+    ASKING.has(words[index - 2]?.text ?? "")
+  ) {
+    return true;
+  }
+  // Back to the start of the line or to an "and". A question starts close by.
+  let start = index;
+  while (start > 0 && words[start - 1]?.text !== "and") {
+    if (index - start > 10) return false;
+    start -= 1;
+  }
+  while (OPENERS.has(words[start]?.text ?? "")) start += 1;
   if (!ASKING.has(words[start]?.text ?? "")) return false;
   // The negator is either that first word ("can't you") or follows a short subject
   // ("can it not"). Further on it belongs to a statement: "had it checked and no".
   return (
     ASKED.has(words[start + 1]?.text ?? "") &&
-    (index === start ||
-      (index > start + 1 &&
-        index <= start + 5 &&
-        !words.slice(start, index).some(({ text }) => text === "and")))
+    (index === start || (index > start + 1 && index <= start + 5))
   );
 }
 

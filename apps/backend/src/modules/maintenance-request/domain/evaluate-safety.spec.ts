@@ -14,6 +14,9 @@ const hazards = (text: string): SafetyHazard[] => [
 const rules = (text: string): string[] =>
   evaluateSafety(text).map(({ rule }) => rule);
 
+// How the rules are applied: denials, clauses, answers, unusual input. Whole reports
+// belong in safety-examples.spec.ts, short phrasings in safety-phrases.spec.ts.
+
 type Row = [string, SafetyHazard];
 
 describe("evaluateSafety", () => {

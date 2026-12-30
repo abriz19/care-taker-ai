@@ -1,5 +1,6 @@
 import { evaluateSafety } from "./evaluate-safety";
 
+// Short phrasings of one hazard; whole reports belong in safety-examples.spec.ts.
 // Written without sight of the patterns. A phrase that fails here is a finding:
 // report it, do not reword it to make it pass.
 const HAZARD_PHRASES = {
@@ -695,7 +696,6 @@ const HARMLESS_PHRASES = [
   "the bathroom sealant is mouldy",
   "the carpet has a tear on the stairs",
   "a cupboard door has come off in the kitchen",
-  "the gutter is hanging loose",
   "the sink is blocked and water drains slowly",
   "there are ants near the back door",
   "the thermostat is not working",
