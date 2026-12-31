@@ -5,8 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { toApiError } from "@abriz/shared";
 import type { ManagedTenantFieldsFragment } from "@abriz/types";
 
-import { formatDateTime } from "~/components/modules/managed-requests/labels";
 import { Button } from "~/components/ui/Button";
+import { formatDateTime } from "~/utils/format-date-time";
 import { DetailsEditor } from "./DetailsEditor";
 import { Failure } from "./Failure";
 import { TENANT_FIELDS } from "./fields";

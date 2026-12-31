@@ -127,11 +127,3 @@ export const activityLabel = (type: string) =>
   Object.hasOwn(ACTIVITY_LABELS, type)
     ? ACTIVITY_LABELS[type as ActivityType]
     : `Other activity (${type})`;
-
-const dateTime = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-export const formatDateTime = (value: string) =>
-  dateTime.format(new Date(value));

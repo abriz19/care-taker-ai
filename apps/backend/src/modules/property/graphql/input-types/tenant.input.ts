@@ -1,7 +1,7 @@
 import { Field, InputType } from "@nestjs/graphql";
 import { IsEmail, IsOptional, Matches } from "class-validator";
 
-import { TrimmedText } from "./trimmed-text.decorator";
+import { TrimmedText } from "@shared/text";
 
 @InputType()
 export class TenantInput {

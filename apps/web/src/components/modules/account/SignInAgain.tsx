@@ -45,6 +45,10 @@ export function SignInAgainNotice() {
             <p>{REASON}</p>
           </div>
           <p>{KEEPS_HAPPENING}</p>
+          <p>
+            Signing in again discards what you entered on this page and have not
+            sent, including photos. Copy your text first if you want to keep it.
+          </p>
         </div>
         <SignOutButton>Sign in again</SignOutButton>
       </div>

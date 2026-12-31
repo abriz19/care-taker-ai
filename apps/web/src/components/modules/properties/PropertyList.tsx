@@ -1,6 +1,6 @@
 "use client";
 
-import { LoadFailed } from "~/components/modules/managed-requests/LoadFailed";
+import { LoadFailed } from "~/components/ui/LoadFailed";
 import { DetailsEditor } from "./DetailsEditor";
 import { PROPERTY_FIELDS } from "./fields";
 import { PropertyCard } from "./PropertyCard";

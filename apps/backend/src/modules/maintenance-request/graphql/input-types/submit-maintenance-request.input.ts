@@ -13,8 +13,8 @@ import {
   ValidateNested,
 } from "class-validator";
 
+import { TrimmedText } from "@shared/text";
 import { SafetyHazard } from "../enums";
-import { TrimmedText } from "./trimmed-text.decorator";
 
 const IsVisitTime = () =>
   IsDate({

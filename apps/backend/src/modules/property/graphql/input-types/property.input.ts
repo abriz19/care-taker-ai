@@ -1,6 +1,6 @@
 import { Field, InputType } from "@nestjs/graphql";
 
-import { TrimmedText } from "./trimmed-text.decorator";
+import { TrimmedText } from "@shared/text";
 
 @InputType()
 export class PropertyInput {

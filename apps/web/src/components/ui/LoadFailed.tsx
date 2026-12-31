@@ -1,4 +1,4 @@
-import { Button } from "~/components/ui/Button";
+import { Button } from "./Button";
 
 /** Without a message nothing shows, but the alert stays for screen readers. */
 export function LoadFailed({

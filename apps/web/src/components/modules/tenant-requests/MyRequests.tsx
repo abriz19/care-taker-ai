@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 
-import { formatDateTime, STATUS_TEXT } from "./labels";
-import { LoadFailed } from "./LoadFailed";
+import { LoadFailed } from "~/components/ui/LoadFailed";
+import { formatDateTime } from "~/utils/format-date-time";
+import { STATUS_TEXT } from "./labels";
 import { useMyRequests } from "./use-tenant-requests";
 
 export function MyRequests() {

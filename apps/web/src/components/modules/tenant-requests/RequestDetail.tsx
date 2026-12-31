@@ -6,9 +6,10 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 
 import type { TenantRequestFieldsFragment } from "@abriz/types";
 
-import { formatDateTime, missingPhotosText, STATUS_TEXT } from "./labels";
+import { LoadFailed } from "~/components/ui/LoadFailed";
+import { formatDateTime } from "~/utils/format-date-time";
+import { missingPhotosText, STATUS_TEXT } from "./labels";
 import { useTakesLateEmergencies } from "./late-emergency";
-import { LoadFailed } from "./LoadFailed";
 import { QuestionForm } from "./QuestionForm";
 import { RequestPhotos } from "./RequestPhotos";
 import { SafetyGuidanceList } from "./SafetyGuidanceList";

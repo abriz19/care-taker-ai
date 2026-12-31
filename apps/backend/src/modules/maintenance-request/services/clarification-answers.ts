@@ -3,13 +3,13 @@ import type { ClarificationKey } from "@prisma/client";
 import { length } from "class-validator";
 
 import type { FieldErrors } from "@infrastructure/validation";
+import { ALLOWED_TEXT, trimText } from "@shared/text";
 import {
   evaluateAnswer,
   evaluateSafety,
   QUESTIONS,
   type SafetyHit,
 } from "../domain";
-import { ALLOWED_TEXT, trimText } from "./tenant-text";
 
 const YES_NO_ANSWERS = ["YES", "NO", "NOT_SURE"];
 const MAX_LENGTH = 500;

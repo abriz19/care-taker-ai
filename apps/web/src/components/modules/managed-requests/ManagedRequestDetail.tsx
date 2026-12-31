@@ -8,12 +8,13 @@ import type { ManagedRequestFieldsFragment, ReviewReason } from "@abriz/types";
 
 import { RequestPhotos } from "~/components/modules/tenant-requests/RequestPhotos";
 import { Card } from "~/components/ui/Card";
+import { LoadFailed } from "~/components/ui/LoadFailed";
+import { formatDateTime } from "~/utils/format-date-time";
 import { listUrl, parseFilters } from "./filters";
 import {
   activityLabel,
   CATEGORY_LABELS,
   CONFIDENCE_LABELS,
-  formatDateTime,
   HAZARD_LABELS,
   labelOf,
   REVIEW_REASON_LABELS,
@@ -22,7 +23,6 @@ import {
   URGENCY_LABELS,
   YES_NO_LABELS,
 } from "./labels";
-import { LoadFailed } from "./LoadFailed";
 import { ReviewForm } from "./ReviewForm";
 import { useManagedRequest } from "./use-managed-requests";
 

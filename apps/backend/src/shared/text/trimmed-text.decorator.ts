@@ -2,7 +2,7 @@ import { applyDecorators } from "@nestjs/common";
 import { Transform } from "class-transformer";
 import { Length, Matches } from "class-validator";
 
-import { ALLOWED_TEXT, trimText } from "../../services/tenant-text";
+import { ALLOWED_TEXT, trimText } from "./text";
 
 /** Text whose length counts after trimming. */
 export const TrimmedText = (min: number, max: number) =>

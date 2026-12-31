@@ -8,18 +8,22 @@ import type { ManagedMaintenanceRequestsQuery } from "@abriz/types";
 
 import { Checkbox } from "~/components/ui/Checkbox";
 import { Field } from "~/components/ui/Field";
+import { LoadFailed } from "~/components/ui/LoadFailed";
 import { Select } from "~/components/ui/Select";
+import { formatDateTime } from "~/utils/format-date-time";
 import { filterQuery, listUrl, parseFilters, type Filters } from "./filters";
 import {
   CATEGORY_LABELS,
-  formatDateTime,
   labelOf,
   REVIEW_REASON_LABELS,
   STATUS_LABELS,
   URGENCY_LABELS,
 } from "./labels";
-import { LoadFailed } from "./LoadFailed";
-import { ownEmergencies, useManagedRequests } from "./use-managed-requests";
+import {
+  ownEmergencies,
+  useManagedRequests,
+  useNeighbourPages,
+} from "./use-managed-requests";
 
 type Item =
   ManagedMaintenanceRequestsQuery["managedMaintenanceRequests"]["items"][number];
@@ -28,43 +32,6 @@ const isEmergencyItem = ({ status, urgency }: Item) =>
   status === "EMERGENCY" || urgency === "EMERGENCY";
 
 const PAGE_SIZE = 25;
-
-/**
- * The emergencies to announce: those that were none, or not there, when this
- * view was first shown. A page gets the items of its neighbours at its ends, so
- * what appears there beyond everything that stayed has only moved. From the next
- * page only an emergency can have moved up that sorts after the page's last item
- * as first shown: one that is older than it, as emergencies are listed first and
- * then by age.
- */
-function newOnes(
-  items: Item[],
-  known: { ids: string[]; emergencies: string[]; last: Item | undefined },
-  page: number,
-): Item[] {
-  const stayed = items.flatMap(({ id }, index) =>
-    known.ids.includes(id) ? [index] : [],
-  );
-  const { last } = known;
-  const hasMoved = ({ id, createdAt }: Item, index: number) =>
-    !known.ids.includes(id) &&
-    stayed.length > 0 &&
-    // Over from the page before, or up from the next one.
-    ((page > 1 && index < Math.min(...stayed)) ||
-      (items.length === PAGE_SIZE &&
-        index > Math.max(...stayed) &&
-        last !== undefined &&
-        isEmergencyItem(last) &&
-        createdAt < last.createdAt));
-
-  return items.filter(
-    (item, index) =>
-      isEmergencyItem(item) &&
-      !known.emergencies.includes(item.id) &&
-      !ownEmergencies.has(item.id) &&
-      !hasMoved(item, index),
-  );
-}
 
 function Filter({
   label,
@@ -109,22 +76,41 @@ export function ManagedRequestList() {
   const view = listUrl(filters);
   const [known, setKnown] = useState<{
     view: string;
-    ids: string[];
     emergencies: string[];
-    /** The page's last item, when the page was full. */
-    last: Item | undefined;
+    /** The pages from which an item can move over to this one. */
+    neighbours: number[];
   }>();
   if (page && known?.view !== view) {
     setKnown({
       view,
-      ids: page.items.map(({ id }) => id),
       emergencies: page.items.filter(isEmergencyItem).map(({ id }) => id),
-      last: page.items[PAGE_SIZE - 1],
+      neighbours: [filters.page - 1, filters.page + 1].filter(
+        (other) => other >= 1 && other <= pageCount,
+      ),
     });
   }
+  const shown = known?.view === view ? known : undefined;
+  const neighbours = useNeighbourPages(filters, shown?.neighbours ?? []);
+  // Emergencies that were none, or not on this page or next to it, when this view
+  // was first shown. One whose move cannot be told is announced all the same: a
+  // repeat is better than a missed emergency.
+  const oldNews = new Set([
+    ...(shown?.emergencies ?? []),
+    ...neighbours.flatMap(
+      ({ data }) =>
+        data?.managedMaintenanceRequests.items
+          .filter(isEmergencyItem)
+          .map(({ id }) => id) ?? [],
+    ),
+  ]);
   const newEmergencies =
-    page && known?.view === view
-      ? newOnes(page.items, known, filters.page)
+    page && shown
+      ? page.items.filter(
+          (item) =>
+            isEmergencyItem(item) &&
+            !oldNews.has(item.id) &&
+            !ownEmergencies.has(item.id),
+        )
       : [];
 
   // A new filter starts at the first page.

@@ -7,11 +7,11 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import type { TenantRequestFieldsFragment } from "@abriz/types";
 
+import { LoadFailed } from "~/components/ui/LoadFailed";
 import { EmergencyNotice } from "./EmergencyNotice";
 import { EmergencyResult } from "./EmergencyResult";
 import { missingPhotosText } from "./labels";
 import { showOnScreen, useTakesLateEmergencies } from "./late-emergency";
-import { LoadFailed } from "./LoadFailed";
 import { RequestForm } from "./RequestForm";
 import { SafetyGuidanceList } from "./SafetyGuidanceList";
 import { SavedNotice } from "./SavedNotice";
