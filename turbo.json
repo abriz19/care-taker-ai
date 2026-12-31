@@ -9,14 +9,18 @@
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
     },
+    "transit": {
+      "description": "Runs nothing: makes a change in a package count for all that depend on it",
+      "dependsOn": ["^transit"]
+    },
     "typecheck": {
-      "dependsOn": ["prisma:generate"]
+      "dependsOn": ["prisma:generate", "transit"]
     },
     "lint": {
-      "dependsOn": ["prisma:generate"]
+      "dependsOn": ["prisma:generate", "transit"]
     },
     "test": {
-      "dependsOn": ["prisma:generate"]
+      "dependsOn": ["prisma:generate", "transit"]
     }
   },
   "globalDependencies": ["tsconfig.base.json"],

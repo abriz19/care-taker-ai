@@ -1,5 +1,6 @@
 # `yarn db:up` starts only the database. To run the built images as well:
 #   docker compose -f infrastructure/compose.yml --profile apps up --build
+# Settings in ${…} come from the shell, or from a file given with --env-file.
 name: care-taker-ai
 
 services:
@@ -37,7 +38,16 @@ services:
   backend:
     profiles: ["apps"]
     build: *backend-build
-    environment: *backend-environment
+    environment:
+      <<: *backend-environment
+      # Empty: requests are not assessed by AI, and photos are off.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:+/run/google-key.json}
+    volumes:
+      # The storage's key file, when its path is set.
+      - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/run/google-key.json:ro
     ports:
       - "8080:8080"
     depends_on:
