@@ -1,7 +1,7 @@
 import { ArgsType, Field, ID } from "@nestjs/graphql";
 import { IsUUID } from "class-validator";
 
-import { TrimmedText } from "./trimmed-text.decorator";
+import { TrimmedText } from "@shared/text";
 
 @ArgsType()
 export class CreateUnitArgs {

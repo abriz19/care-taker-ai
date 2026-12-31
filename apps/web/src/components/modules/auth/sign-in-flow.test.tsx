@@ -1301,13 +1301,18 @@ describe("an invitation link", () => {
     expect(backend.registered).toHaveLength(1);
   });
 
+  const NOT_LOST = "Your invitation is not lost: accept it again on this page.";
+  const MAY_BE_LINKED =
+    "Your home may already be linked to this account, so accept again with this account before you use another one.";
+
   it.each([
-    ["SyncCurrentUser", "cannot be reached", offline],
-    ["AcceptInvitation", "cannot be reached", offline],
+    ["SyncCurrentUser", "cannot be reached", offline, NOT_LOST],
+    ["AcceptInvitation", "cannot be reached", offline, MAY_BE_LINKED],
     [
       "AcceptInvitation",
       "fails",
       () => Promise.resolve(new Response("", { status: 502 })),
+      MAY_BE_LINKED,
     ],
     [
       "AcceptInvitation",
@@ -1316,10 +1321,11 @@ describe("an invitation link", () => {
         Promise.resolve(
           apiError("SERVICE_UNAVAILABLE", 503, "The database is unavailable."),
         ),
+      MAY_BE_LINKED,
     ],
   ])(
     "keeps link and account when %s %s, and works the second time",
-    async (operation, _case, respond) => {
+    async (operation, _case, respond, advice) => {
       await openInvitation();
       await createConfirmedAccount();
       await acceptButton(NEW);
@@ -1328,9 +1334,7 @@ describe("an invitation link", () => {
       await accept(NEW);
 
       const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toContain(
-        "Your invitation is not lost: accept it again on this page.",
-      );
+      expect(alert.textContent).toContain(advice);
       await waitFor(() => expect(document.activeElement).toBe(alert));
       expect(window.location.hash).toBe(`#${TOKEN}`);
       backend.api = null;
@@ -1359,9 +1363,12 @@ describe("an invitation link", () => {
     expect(backend.registered[0]?.homes).toEqual([FLAT_7]);
   });
 
-  it.each(["SyncCurrentUser", "AcceptInvitation"])(
+  it.each([
+    ["SyncCurrentUser", NOT_LOST],
+    ["AcceptInvitation", MAY_BE_LINKED],
+  ])(
     "stops waiting when %s is never answered, and sends nothing afterwards",
-    async (operation) => {
+    async (operation, advice) => {
       await openInvitation();
       await createConfirmedAccount();
       const button = await acceptButton(NEW);
@@ -1382,7 +1389,7 @@ describe("an invitation link", () => {
       await act(() => vi.advanceTimersByTimeAsync(1_500));
 
       expect(screen.getByRole("alert").textContent).toBe(
-        "The server did not answer in time. Your home may already be linked to this account, so accept again with this account before you use another one.",
+        `The server did not answer in time. ${advice}`,
       );
       expect(
         screen.getByRole<HTMLButtonElement>("button", {

@@ -2,10 +2,10 @@
 
 import { useEffect, useRef, useState } from "react";
 
-import { formatDateTime } from "~/components/modules/managed-requests/labels";
 import { Button } from "~/components/ui/Button";
 import { Field } from "~/components/ui/Field";
 import { Input } from "~/components/ui/Input";
+import { formatDateTime } from "~/utils/format-date-time";
 import { quietButton } from "./styles";
 
 export function InvitationLink({

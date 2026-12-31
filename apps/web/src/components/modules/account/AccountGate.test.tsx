@@ -51,6 +51,9 @@ const BEN = { uid: "uid-ben", email: "ben@example.com" };
 const KEEPS_HAPPENING =
   "If this keeps happening, contact your property manager or whoever set up your account.";
 
+const DISCARDS =
+  "Signing in again discards what you entered on this page and have not sent, including photos. Copy your text first if you want to keep it.";
+
 const answer = (role: UserRole | null) => ({
   syncCurrentUser: { id: "user-1", role },
 });
@@ -260,6 +263,8 @@ describe("AccountGate", () => {
     expect(alert.textContent).toContain("Your sign-in is no longer valid.");
     expect(alert.textContent).toContain(KEEPS_HAPPENING);
     expect(document.activeElement).toBe(alert);
+    // Instead of a page, so there is nothing to lose.
+    expect(document.body.textContent).not.toContain("discards");
     expect(screen.queryByText("Private")).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     expect(fake.request).toHaveBeenCalledOnce();
@@ -310,6 +315,7 @@ describe("AccountGate", () => {
       expect(
         screen.queryByText("Your sign-in is no longer valid.") !== null,
       ).toBe(hasNotice);
+      expect(screen.queryByText(DISCARDS) !== null).toBe(hasNotice);
       expect(screen.getByLabelText<HTMLInputElement>("Typed").value).toBe(
         "a report",
       );

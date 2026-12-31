@@ -761,18 +761,33 @@ describe("an emergency that comes in while the page is open", () => {
   );
   const calmAt = (index: number) => ({ ...calm, id: `calm-${index}` });
 
-  /** The list shows `first`, and the next check finds `then`. */
+  /**
+   * The list shows `first`, and the next check finds `then`. `around` is what
+   * the other pages hold when the list is first shown.
+   */
   const checkList = async (
     first: ManagedRequestFieldsFragment[],
     then: ManagedRequestFieldsFragment[],
     search = "",
+    around: Record<number, ManagedRequestFieldsFragment[] | null> = {},
   ) => {
     fake.search = search;
-    fake.request.mockResolvedValue(page(60, first));
+    const shown = Number(new URLSearchParams(search).get("page") ?? 1);
+    let items = first;
+    fake.request.mockImplementation(
+      (_document: unknown, variables: { page: number }) => {
+        const found = variables.page === shown ? items : around[variables.page];
+
+        // Null is a page that cannot be loaded.
+        return found === null
+          ? Promise.reject(new ApiError("server", "Something went wrong."))
+          : Promise.resolve(page(60, found ?? []));
+      },
+    );
     renderWithClient(<ManagedRequestList />);
     await screen.findByText("60 requests");
     const { region } = watch();
-    fake.request.mockResolvedValue(page(60, then));
+    items = then;
     await interval();
 
     return region.textContent;
@@ -783,6 +798,7 @@ describe("an emergency that comes in while the page is open", () => {
       [calmAt(1), calmAt(2)],
       [emergencyAt(25), calmAt(1)],
       "page=2",
+      { 1: [emergencyAt(25)] },
     );
 
     expect(news).toBe("");
@@ -810,13 +826,51 @@ describe("an emergency that comes in while the page is open", () => {
   );
 
   it("is not called new when it moved up from the next page", async () => {
-    const news = await checkList(fullPage, [
-      ...fullPage.slice(1),
-      emergencyAt(25),
-    ]);
+    const news = await checkList(
+      fullPage,
+      [...fullPage.slice(1), emergencyAt(25)],
+      "",
+      { 2: [emergencyAt(25)] },
+    );
 
     expect(news).toBe("");
   });
+
+  const later = Array.from({ length: 25 }, (_unused, index) =>
+    emergencyAt(index + 25),
+  );
+  const raised = { ...emergencyAt(60), description: "Raised." };
+
+  it.each([
+    [
+      "at the top of a later page",
+      later,
+      [{ ...raised, createdAt: createdAt(25.5) }, ...later.slice(0, 24)],
+      "page=2",
+      { 1: fullPage, 3: [{ ...calm, id: raised.id }] },
+    ],
+    [
+      "at the end of a full page that another one left",
+      fullPage,
+      [...fullPage.slice(1), raised],
+      "",
+      { 2: [{ ...calm, id: raised.id }] },
+    ],
+    [
+      "at the end of a full page whose next page could not be loaded",
+      fullPage,
+      [...fullPage.slice(1), raised],
+      "",
+      { 2: null },
+    ],
+  ])(
+    "is called new when it rose %s",
+    async (_case, first, then, search, around) => {
+      expect(await checkList(first, then, search, around)).toBe(
+        `${NEW}Raised.`,
+      );
+    },
+  );
 
   it.each([
     [

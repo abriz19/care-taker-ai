@@ -53,8 +53,8 @@ type Errors = Record<string, string>;
 interface Failure {
   heading: string;
   message?: string;
-  /** What was sent, as text. Not there when the form held the send back. */
-  sent?: string;
+  /** Not there when the form held the send back. */
+  sent?: SentForm;
 }
 
 const SLOW_AFTER = 10_000;
@@ -250,6 +250,11 @@ function savedAdvice(
 const createPhotoUpload = async () =>
   (await apiClient.request(CreatePhotoUploadDocument, {})).createPhotoUpload;
 
+/** Whether what reached us holds all of another send: its text and photos. */
+const covers = (saved: SentForm, sent: SentForm) =>
+  saved.content === sent.content &&
+  sent.chosenPhotos.every((key) => saved.chosenPhotos.includes(key));
+
 /** For a control whose error is the group's, not its own. */
 const invalidBy = (errorId: string | undefined) =>
   errorId ? { "aria-invalid": true, "aria-describedby": errorId } : {};
@@ -276,7 +281,10 @@ export function RequestForm({
   /** Send was pressed, whatever comes of it. */
   onSend: () => void;
   onAnswer: (answer: SubmitAnswer) => void;
-  /** The homes may not be what the form was filled in for, so load them again. */
+  /**
+   * Loads the homes again: they may not be what the form was filled in for, and
+   * a refused sign-in shows itself there.
+   */
   onRefused: () => void;
 }) {
   // The same for every attempt, so the backend can tell a repeat.
@@ -311,7 +319,14 @@ export function RequestForm({
   const content = JSON.stringify(
     toSubmission(values, submissionId, unitId, () => false).input,
   );
-  const uploads = usePhotoUploads(createPhotoUpload);
+  const uploads = usePhotoUploads(async () => {
+    try {
+      return await createPhotoUpload();
+    } catch (error) {
+      if (toApiError(error).kind === "unauthorized") onRefused();
+      throw error;
+    }
+  });
   const photoSending = usePhotoSending(uploads, content);
   const withoutPhotosRef = useRef(false);
 
@@ -329,12 +344,11 @@ export function RequestForm({
 
   const submit = useSubmitRequest({
     onAnswer: (answer) => {
-      // Out of date now: an earlier failure to send this very content and, when
-      // the form holds it, one of a send that the form itself held back.
+      // Out of date now: a failure to send no more than this and, when the form
+      // holds it, one of a send that the form itself held back.
       const isInForm = holdsRef.current(answer);
       setFailure((current) =>
-        current &&
-        (current.sent === answer.content || (isInForm && !current.sent))
+        current && (current.sent ? covers(answer, current.sent) : isInForm)
           ? null
           : current,
       );
@@ -344,10 +358,10 @@ export function RequestForm({
     onError: (error, submission) => {
       const apiError = toApiError(error);
       const { kind, fieldErrors, message } = apiError;
-      const sent = submission.content;
+      const sent: SentForm = submission;
       const { storageDown, rest, gone } = photoSending.fail(
         apiError,
-        sent,
+        sent.content,
         submission.input.photoUploadIds,
       );
       if (storageDown) {
@@ -523,13 +537,7 @@ export function RequestForm({
 
   // What is on its way, unless it is what is saved.
   const sending =
-    submit.isPending &&
-    !(
-      saved?.content === submit.variables.content &&
-      submit.variables.chosenPhotos.every((key) =>
-        saved.chosenPhotos.includes(key),
-      )
-    )
+    submit.isPending && !(saved && covers(saved, submit.variables))
       ? submit.variables
       : undefined;
 

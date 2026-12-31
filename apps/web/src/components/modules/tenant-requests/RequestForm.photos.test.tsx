@@ -543,6 +543,21 @@ describe("an answer that comes late", () => {
     };
   };
 
+  it("keeps the failure of a later send with the same text and other photos", async () => {
+    const first = withheld();
+    await open([first.answer, offline]);
+    await choose(1);
+    await send();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await choose(1);
+    await send();
+    await first.give(withFirstPhoto);
+
+    expect(
+      document.querySelector('form [role="alert"]')?.textContent,
+    ).toContain("We could not confirm that your request was sent.");
+  });
+
   it("says what is missing also when the form has changed since", async () => {
     const first = withheld();
     uploads.push(breaks);
@@ -831,4 +846,29 @@ describe("photos that the backend refuses one by one", () => {
 
     expect(idsSent()).toEqual([["upload-1"], ["upload-1"], []]);
   });
+});
+
+describe("a link for a photo that is refused", () => {
+  const homeLoads = () =>
+    fake.request.mock.calls.filter(([document]) => document === MyUnitsDocument)
+      .length;
+
+  it.each([
+    ["unauthorized", "Sign in to continue.", "Sign in to continue.", 2],
+    ["request", "Not possible.", "Not possible.", 1],
+    ["network", "Could not reach.", "The upload did not work.", 1],
+  ] as const)(
+    "shows the %s error at the photo, and asks for homes again only if refused",
+    async (kind, message, shown, loads) => {
+      link = () => Promise.reject(new ApiError(kind, message));
+      await open();
+      await choose(1);
+
+      expect(
+        screen.getByRole("list", { name: "Chosen photos" }).textContent,
+      ).toContain(shown);
+      // Loading the homes again is what brings up the notice to sign in.
+      expect(homeLoads()).toBe(loads);
+    },
+  );
 });

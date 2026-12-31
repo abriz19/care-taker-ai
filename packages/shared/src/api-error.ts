@@ -10,14 +10,17 @@ export class ApiError extends Error {
   override readonly name = "ApiError";
   /** Empty unless the backend refused single fields. */
   readonly fieldErrors: FieldErrors;
+  /** The backend's GraphQL error code, when it sent one. */
+  readonly code: string | undefined;
 
   constructor(
     readonly kind: ApiErrorKind,
     message: string,
-    options?: ErrorOptions & { fieldErrors?: FieldErrors },
+    options?: ErrorOptions & { fieldErrors?: FieldErrors; code?: string },
   ) {
     super(message, options);
     this.fieldErrors = options?.fieldErrors ?? {};
+    this.code = options?.code;
   }
 }
 
@@ -41,20 +44,24 @@ export function toApiError(error: unknown): ApiError {
 
   if (error instanceof ClientError) {
     const [first] = error.response.errors ?? [];
-    const code = first?.extensions?.code;
+    // Outside data, as the field errors are.
+    const sent = first?.extensions?.code;
+    const code = typeof sent === "string" ? sent : undefined;
 
     if (code === "UNAUTHORIZED" || error.response.status === 401) {
       return new ApiError("unauthorized", "Sign in to continue.", {
         cause: error,
+        code,
       });
     }
     // Without a GraphQL error the body came from something else, e.g. a proxy.
     if (!first || code === "INTERNAL_SERVER_ERROR") {
-      return new ApiError("server", UNEXPECTED, { cause: error });
+      return new ApiError("server", UNEXPECTED, { cause: error, code });
     }
 
     return new ApiError("request", first.message, {
       cause: error,
+      code,
       fieldErrors: toFieldErrors(first.extensions?.errors),
     });
   }

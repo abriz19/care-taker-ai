@@ -92,6 +92,21 @@ describe("createApiClient", () => {
       null,
     ).client.request(document, {});
 
+  it.each([
+    ["UNAUTHORIZED", "unauthorized"],
+    ["CONFLICT", "request"],
+    ["INTERNAL_SERVER_ERROR", "server"],
+  ])("keeps the code %s on a %s error", async (code, kind) => {
+    await expect(refused({ code })).rejects.toMatchObject({ kind, code });
+  });
+
+  it.each([undefined, null, 3, { code: "CONFLICT" }])(
+    "has no code when the backend sends %s",
+    async (code) => {
+      await expect(refused({ code })).rejects.toHaveProperty("code", undefined);
+    },
+  );
+
   it("carries the messages per field of a refused request", async () => {
     const errors = {
       contactName: ["contactName is too long"],
@@ -129,6 +144,7 @@ describe("createApiClient", () => {
 
     await expect(client.request(document, {})).rejects.toMatchObject({
       kind: "network",
+      code: undefined,
     });
   });
 });
