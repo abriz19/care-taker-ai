@@ -1,5 +1,6 @@
 enum ScheduledTaskType {
   TRIAGE_REQUEST
+  NOTIFY_EMERGENCY
 
   @@map("scheduled_task_type")
 }
@@ -8,7 +9,7 @@ model ScheduledTask {
   id          String             @id @default(uuid()) @db.Uuid
   type        ScheduledTaskType
   requestId   String             @map("request_id") @db.Uuid
-  /// "triage:<requestId>:<round>"
+  /// "triage:<requestId>:<round>" or "emergency:<requestId>:<id of the activity that raised it>"
   dedupeKey   String             @unique @map("dedupe_key")
   runAt       DateTime           @default(now()) @map("run_at") @db.Timestamptz(3)
   attempts    Int                @default(0)

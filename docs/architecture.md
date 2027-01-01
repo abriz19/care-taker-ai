@@ -12,7 +12,7 @@ apps/mobile ─┘        @abriz/types (contract)
 
 - `src/modules/<feature>`: one Nest module per feature.
 - `src/shared/<entity>`: code several features need. Create it when the first case appears.
-- `src/infrastructure/<concern>`: AI, auth, errors, GraphQL, logging, Prisma, storage, validation. No business logic.
+- `src/infrastructure/<concern>`: AI, auth, errors, GraphQL, logging, mail, Prisma, storage, validation. No business logic.
 - `src/config`: validated environment.
 
 Imports only go down this list, and `src/config` may be used anywhere.
@@ -86,10 +86,30 @@ A request can have up to three photos, as JPEG of at most 4 MB. They lie in a pr
 - **The input is limited** to 3 answers of 2,000 characters each, as sent. More is refused before anything is read, because the rules need seconds for very long texts and would block the whole process.
 - **A late danger starts no round.** The category and `reviewReason` stay: an open triage task goes on, and what a manager decided needs no second decision. From then on a rule stands behind the emergency, also when the AI or a manager raised it before.
 - **The same answers can be sent again.** When they hold nothing new, the reply is the request as it is now, with its guidance.
-- **A manager decides what is `reviewable`**: a request with a `reviewReason`, one that waits for answers, or an emergency that no rule raised. The decision closes the open triage task in the same transaction, so no running or later attempt changes it. The filter "needs review" lists the first two, so also requests that wait for a tenant's answers. An emergency without a `reviewReason` is not among them: it stands first in the whole list.
+- **A manager decides what is `reviewable`**: a request with a `reviewReason`, one that waits for answers, or an emergency that no rule raised. The decision closes the open triage task, not an open email, in the same transaction, so no running or later attempt changes it. The filter "needs review" lists the first two, so also requests that wait for a tenant's answers. An emergency without a `reviewReason` is not among them: it stands first in the whole list.
 - **A decision names the version that the manager saw**, in `seenUpdatedAt`. When the request has another `updatedAt` by then, the decision is a `CONFLICT`, so nobody lowers an emergency they have not seen. The manager's own last decision sent again is no conflict and is stored once. Failed hourly attempts do not make a page outdated.
 - **A manager can raise a request that is ready for dispatch** to an emergency, whoever decided before, and lower it again.
 - **Nobody lowers an emergency of a rule.** A manager can only add its category while it has a `reviewReason`.
+
+### Emails about emergencies
+
+The manager of the property gets an email each time a request becomes an `EMERGENCY` through a rule, an answer or the AI, not when a manager raises it. `MailClient` in `src/infrastructure/mail` sends one email per attempt over SMTP, and `EmergencyEmailWorker`, next to the triage worker, does the rest.
+
+- **Set-up:** `MAIL_HOST`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_FROM` and `WEB_URL` in `apps/backend/.env`, and `MAIL_PORT` unless it is 465. For Gmail: `smtp.gmail.com`, a mailbox with 2-step verification and an app password. If one is missing, everything else works, and the history says that email is not set up. The start of the backend logs an error with the names of the missing settings, or a warning when there are none at all. Use `https` for `WEB_URL` in production; the backend does not check it.
+- **Release:** apply the migration first, and stop the old backends before the new one starts. An old one raises emergencies without an email, and cannot read the new history entries. After a rollback, the old backend cannot read requests with such entries until their activity rows `EMERGENCY_EMAIL_SENT` and `EMERGENCY_EMAIL_FAILED` are deleted.
+- **No emergency without its email task.** The transaction that changes the status also adds the `NOTIFY_EMERGENCY` task. Its key holds the id of the activity that raised the emergency, so a request that was lowered and raised again gets a new email. Emergencies from before this feature get none.
+- **It has a worker of its own**, so a slow AI answer holds up no email and a slow mail server no assessment. It looks every 2 seconds and sends outside any transaction, for at most 30 seconds. Each process sends three at a time, so one slow send does not hold up the next.
+- **Tenants take turns.** Hourly attempts come last. Before that, the email goes first whose tenant raised the fewest emergencies in the 24 hours before it, then the one with fewer attempts.
+- **At most 10 emails go out per tenant account and home in 24 hours**, so that one tenant cannot use up what the mailbox may send in a day. From the 10th on, or a little earlier when several are sent at once, the email says that further emergencies from this tenant and home are only in the app for now. The next emergency sends no email, also not later, and its history says why (`LIMIT_REACHED`). It still stands at the top of the manager's list, and the tenant notices nothing. Only emails that went out count, so failed and held-back ones keep nobody silent for longer. Other homes, tenants and managers are not affected. Sends at the same moment can go a few over the limit. Many invited accounts together could still use up the mailbox's daily limit.
+- **When it fails**, it is tried again after 30 seconds, 2 minutes and 10 minutes, then hourly until a day after the emergency. Without the settings or an address in the manager's account, it is hourly from the start. The end leaves an error in the log.
+- **It stops** when the request is no longer the emergency the task is about: a manager lowered it, or lowered it and raised it again.
+- **Twice rather than never.** An email can go out again in three cases:
+  - The process dies, or is stopped, after the send and before that is stored. Its claim ends after a minute. An orderly stop waits up to 5 seconds for running sends, and keeps their claims after that.
+  - The mail server takes the email but confirms it after more than 30 seconds. That counts as a failure.
+  - The database is away for longer than the claim. The worker repeats only the storing, every 2 seconds, renews its claim meanwhile, and claims nothing new while it cannot. A call without an answer counts as failed after 10 seconds. But another process can be faster when the database is back.
+- **The history shows** `EMERGENCY_EMAIL_SENT`, or `EMERGENCY_EMAIL_FAILED` with the reason, only when the reason is another one than before. These entries leave the request's `updatedAt` alone, so an email is never a conflict for the manager who decides.
+- **Nothing from the tenant or the AI's texts is in it**: only the danger, property, home, time and a link that needs a sign-in. The input type of `emergencyEmail` has no field for more. Logs hold ids, the kind of failure and the SMTP code, never an address or the server's text.
+- **Never without TLS.** Port 465 uses it from the start, and on any other port the server has to offer STARTTLS. Certificates are always checked. Only a server on the same machine may do without, for tests.
 
 ## What comes from VITALsync, and what differs
 

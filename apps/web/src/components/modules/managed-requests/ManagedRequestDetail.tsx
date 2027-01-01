@@ -15,6 +15,7 @@ import {
   activityLabel,
   CATEGORY_LABELS,
   CONFIDENCE_LABELS,
+  EMAIL_FAILURE_LABELS,
   HAZARD_LABELS,
   labelOf,
   REVIEW_REASON_LABELS,
@@ -44,6 +45,9 @@ function noteText({ type }: Activity, note: string): string {
   }
   if (type === "TRIAGE_FAILED" || type === "TRIAGE_COMPLETED") {
     return labelOf(REVIEW_REASON_LABELS, note);
+  }
+  if (type === "EMERGENCY_EMAIL_FAILED") {
+    return labelOf(EMAIL_FAILURE_LABELS, note);
   }
   if (type === "MANAGER_REVIEWED") {
     const [category = "", urgency = ""] = note.split(", ");

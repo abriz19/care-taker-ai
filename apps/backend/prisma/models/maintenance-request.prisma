@@ -90,6 +90,8 @@ enum ActivityType {
   TRIAGE_FAILED
   ANSWERED
   MANAGER_REVIEWED
+  EMERGENCY_EMAIL_SENT
+  EMERGENCY_EMAIL_FAILED
 
   @@map("activity_type")
 }

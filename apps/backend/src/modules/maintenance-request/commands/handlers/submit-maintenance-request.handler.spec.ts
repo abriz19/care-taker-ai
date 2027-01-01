@@ -131,13 +131,25 @@ describe("SubmitMaintenanceRequestHandler", () => {
         }) as unknown,
       }),
     );
+    const [[{ data }]] = update.mock.calls as [
+      [{ data: { activities: { create: { id: string } } } }],
+    ];
+    const { id } = data.activities.create;
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(update).toHaveBeenCalledWith({
       where: { id: "request-1" },
       data: {
         status: "EMERGENCY",
         urgency: "EMERGENCY",
+        tasks: {
+          create: {
+            type: "NOTIFY_EMERGENCY",
+            dedupeKey: `emergency:request-1:${id}`,
+          },
+        },
         activities: {
           create: {
+            id,
             type: "SAFETY_CHECKED",
             fromStatus: "SUBMITTED",
             toStatus: "EMERGENCY",

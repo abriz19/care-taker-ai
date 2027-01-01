@@ -19,6 +19,8 @@ export type Scalars = {
 
 export type ActivityType =
   | 'ANSWERED'
+  | 'EMERGENCY_EMAIL_FAILED'
+  | 'EMERGENCY_EMAIL_SENT'
   | 'MANAGER_REVIEWED'
   | 'PHOTO_SKIPPED'
   | 'SAFETY_CHECKED'

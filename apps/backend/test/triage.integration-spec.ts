@@ -17,6 +17,7 @@ import {
   createHarness,
   inputFor,
   MY_REQUEST,
+  splitTasks,
   SUBMIT,
   type PageResult,
   type RequestResult,
@@ -132,16 +133,18 @@ describe("triage", () => {
     };
   };
 
-  const stored = (id: string) =>
-    harness.prisma().maintenanceRequest.findUniqueOrThrow({
-      where: { id },
-      include: {
-        tasks: { orderBy: { createdAt: "asc" } },
-        triageResults: true,
-        clarifications: true,
-        activities: { orderBy: [{ createdAt: "asc" }, { type: "asc" }] },
-      },
-    });
+  const stored = async (id: string) =>
+    splitTasks(
+      await harness.prisma().maintenanceRequest.findUniqueOrThrow({
+        where: { id },
+        include: {
+          tasks: { orderBy: { createdAt: "asc" } },
+          triageResults: true,
+          clarifications: true,
+          activities: { orderBy: [{ createdAt: "asc" }, { type: "asc" }] },
+        },
+      }),
+    );
   const taskOf = async (id: string) => {
     const [task] = (await stored(id)).tasks;
     if (!task) throw new Error("No task");
@@ -164,7 +167,8 @@ describe("triage", () => {
     >`
       SELECT extract(epoch FROM run_at - now())::float AS run,
              extract(epoch FROM locked_until - now())::float AS unlock
-      FROM scheduled_tasks WHERE request_id = ${requestId}::uuid`;
+      FROM scheduled_tasks
+      WHERE request_id = ${requestId}::uuid AND type = 'TRIAGE_REQUEST'`;
     if (!row) throw new Error("No task");
 
     return row;
@@ -386,6 +390,10 @@ describe("triage", () => {
       expect(request.tasks).toMatchObject([
         { completedAt: expect.any(Date) as unknown, lockedUntil: null },
       ]);
+      // One email, whoever raised it, and none without an emergency.
+      expect(request.emailTasks).toHaveLength(
+        request.status === "EMERGENCY" ? 1 : 0,
+      );
     });
   });
 

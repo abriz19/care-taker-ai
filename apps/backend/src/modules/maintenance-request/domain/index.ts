@@ -4,6 +4,7 @@ export {
   type TriageDecision,
   type TriageState,
 } from "./decide-triage";
+export { emergencyEmail, type Emergency } from "./emergency-email";
 export {
   evaluateAnswer,
   evaluateSafety,

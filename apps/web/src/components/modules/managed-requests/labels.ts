@@ -81,6 +81,23 @@ const ACTIVITY_LABELS: Record<ActivityType, string> = {
   TRIAGE_FAILED: "Assessment failed",
   ANSWERED: "Questions answered",
   MANAGER_REVIEWED: "Reviewed by a manager",
+  EMERGENCY_EMAIL_SENT: "Email about the emergency sent",
+  EMERGENCY_EMAIL_FAILED: "Email about the emergency not sent",
+};
+
+/** Why an email was not sent, and whether the backend tries again. */
+export const EMAIL_FAILURE_LABELS: Record<string, string> = {
+  NOT_CONFIGURED:
+    "Email is not set up. It is tried again every hour for a day, while this is an emergency.",
+  NO_ADDRESS:
+    "The manager's account has no email address. It is tried again every hour for a day, while this is an emergency.",
+  UNAVAILABLE:
+    "The mail server was not available. It is tried again while this is an emergency.",
+  REJECTED:
+    "The mail server refused the email. It is tried again while this is an emergency.",
+  LIMIT_REACHED:
+    "10 emails about this tenant and home went out within 24 hours, so none was sent for this emergency.",
+  GAVE_UP: "It could not be sent for a day, so it is not tried again.",
 };
 
 /** The backend's safety rules. It can know more of them than the web app does. */

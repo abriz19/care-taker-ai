@@ -22,6 +22,7 @@ import {
   readAnswers,
   type ReadAnswer,
 } from "../../services/clarification-answers";
+import { emergencyTask } from "../../services/emergency-task";
 import { after, lockRequest } from "../../services/request-row";
 import {
   TenantRequestService,
@@ -169,6 +170,8 @@ export class AnswerClarificationsHandler implements ICommandHandler<AnswerClarif
       fromStatus: request.status,
       toStatus: status,
     };
+    const email =
+      isEmergency && isChanged ? emergencyTask(request.id) : undefined;
 
     await tx.maintenanceRequest.update({
       where: { id: request.id },
@@ -176,10 +179,13 @@ export class AnswerClarificationsHandler implements ICommandHandler<AnswerClarif
         status,
         updatedAt,
         // Late answers start no round: an open task goes on, and a decision keeps its category.
-        ...(isWaiting && {
-          triageRound: nextRound,
-          tasks: { create: triageTask(request.id, nextRound) },
-        }),
+        ...(isWaiting && { triageRound: nextRound }),
+        tasks: {
+          create: [
+            ...(isWaiting ? [triageTask(request.id, nextRound)] : []),
+            ...(email ? [email.task] : []),
+          ],
+        },
         ...(isEmergency && {
           urgency: Urgency.EMERGENCY,
           safetyRules: [...new Set([...request.safetyRules, ...rules])],
@@ -207,6 +213,7 @@ export class AnswerClarificationsHandler implements ICommandHandler<AnswerClarif
             ...(isEmergency
               ? [
                   {
+                    id: email?.activityId,
                     type: ActivityType.SAFETY_CHECKED,
                     createdAt: updatedAt,
                     ...change,

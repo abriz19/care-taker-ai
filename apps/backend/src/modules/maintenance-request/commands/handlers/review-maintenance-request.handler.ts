@@ -8,6 +8,7 @@ import { CommandHandler, type ICommandHandler } from "@nestjs/cqrs";
 import {
   ActivityType,
   RequestStatus,
+  ScheduledTaskType,
   Urgency,
   UserRole,
   type Prisma,
@@ -27,6 +28,11 @@ import {
   ReviewMaintenanceRequestCommand,
   type ReviewMaintenanceRequestPayload,
 } from "../impl/review-maintenance-request.command";
+
+const EMAIL_ACTIVITIES: ActivityType[] = [
+  ActivityType.EMERGENCY_EMAIL_SENT,
+  ActivityType.EMERGENCY_EMAIL_FAILED,
+];
 
 @CommandHandler(ReviewMaintenanceRequestCommand)
 export class ReviewMaintenanceRequestHandler implements ICommandHandler<ReviewMaintenanceRequestCommand> {
@@ -89,7 +95,12 @@ export class ReviewMaintenanceRequestHandler implements ICommandHandler<ReviewMa
         updatedAt: true,
         reviewReason: true,
         safetyRules: true,
-        activities: { orderBy: { createdAt: "desc" }, take: 1 },
+        // An email that went out since the decision does not make its repeat a conflict.
+        activities: {
+          where: { type: { notIn: EMAIL_ACTIVITIES } },
+          orderBy: { createdAt: "desc" },
+          take: 1,
+        },
       },
     });
     if (!request) throw new NotFoundException("Request not found.");
@@ -136,10 +147,14 @@ export class ReviewMaintenanceRequestHandler implements ICommandHandler<ReviewMa
         category,
         reviewReason: null,
         updatedAt,
-        // A running or hourly attempt must not overwrite the decision.
+        // A running or hourly attempt must not overwrite the decision. An email
+        // does not, and its worker checks itself whether it is still needed.
         tasks: {
           updateMany: {
-            where: { completedAt: null },
+            where: {
+              type: ScheduledTaskType.TRIAGE_REQUEST,
+              completedAt: null,
+            },
             data: { completedAt: updatedAt, lockedUntil: null },
           },
         },

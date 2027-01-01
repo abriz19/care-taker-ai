@@ -45,8 +45,15 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-}
       STORAGE_BUCKET: ${STORAGE_BUCKET:-}
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:+/run/google-key.json}
+      # Empty: managers get no email for an emergency.
+      MAIL_HOST: ${MAIL_HOST:-}
+      MAIL_PORT: ${MAIL_PORT:-}
+      MAIL_USER: ${MAIL_USER:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      WEB_URL: ${WEB_URL:-}
     volumes:
-      # The storage's key file, when its path is set.
+      # The storage's key file, when its path is set. It has to be an absolute path.
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/run/google-key.json:ro
     ports:
       - "8080:8080"

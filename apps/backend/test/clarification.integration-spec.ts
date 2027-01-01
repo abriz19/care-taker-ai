@@ -424,6 +424,9 @@ describe("answerClarifications", () => {
         // Only what was still open is stored.
         expect(after.clarifications[0]?.answer).toBe(kitchen);
         const isChanged = status !== "EMERGENCY";
+        expect(after.emailTasks).toHaveLength(
+          before.emailTasks.length + (isChanged ? 1 : 0),
+        );
         expect((await historyOf(id)).slice(before.activities.length)).toEqual([
           ["ANSWERED", null, null, null, true],
           [
@@ -688,6 +691,7 @@ describe("answerClarifications", () => {
         const request = await stored(id);
         expect(request.triageRound).toBe(2);
         expect(request.tasks).toHaveLength(2);
+        expect(request.emailTasks).toHaveLength(answer === "YES" ? 1 : 0);
         expect(
           request.activities.filter(({ type }) => type === "ANSWERED"),
         ).toHaveLength(1);

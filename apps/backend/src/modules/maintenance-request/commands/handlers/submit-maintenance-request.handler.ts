@@ -27,6 +27,7 @@ import {
   assertVisitWindows,
   usableVisitWindows,
 } from "../../services/assert-visit-windows";
+import { emergencyTask } from "../../services/emergency-task";
 import {
   assertAllKept,
   PHOTO_LIMITS_MS,
@@ -233,13 +234,16 @@ export class SubmitMaintenanceRequestHandler implements ICommandHandler<SubmitMa
     hits: SafetyHit[],
   ): Promise<void> {
     assertTransition(from, RequestStatus.EMERGENCY);
+    const email = emergencyTask(id);
     await tx.maintenanceRequest.update({
       where: { id },
       data: {
         status: RequestStatus.EMERGENCY,
         urgency: Urgency.EMERGENCY,
+        tasks: { create: email.task },
         activities: {
           create: {
+            id: email.activityId,
             type: ActivityType.SAFETY_CHECKED,
             fromStatus: from,
             toStatus: RequestStatus.EMERGENCY,

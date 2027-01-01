@@ -8,6 +8,7 @@ import {
 
 import { PrismaService } from "@infrastructure/prisma";
 import { assertTransition, decideTriage, type TriageOutput } from "../domain";
+import { emergencyTask } from "../services/emergency-task";
 import { after, lockRequest } from "../services/request-row";
 import type { TriageSubject } from "../services/triage-prompt";
 import { triageKey } from "../services/triage-task";
@@ -303,6 +304,10 @@ export class TriageQueue {
       const isChanged = status !== request.status;
       if (isChanged) assertTransition(request.status, status);
       const updatedAt = after(request.updatedAt);
+      const email =
+        isChanged && status === RequestStatus.EMERGENCY
+          ? emergencyTask(requestId)
+          : undefined;
 
       await tx.maintenanceRequest.update({
         where: { id: requestId },
@@ -313,6 +318,7 @@ export class TriageQueue {
           reviewReason: decision.reviewReason,
           hazards: [...new Set([...request.hazards, ...decision.hazards])],
           updatedAt,
+          ...(email && { tasks: { create: email.task } }),
           ...(!failed && {
             triageResults: { create: { ...result, round, model } },
           }),
@@ -321,6 +327,7 @@ export class TriageQueue {
           },
           activities: {
             create: {
+              id: email?.activityId,
               type: failed
                 ? ActivityType.TRIAGE_FAILED
                 : ActivityType.TRIAGE_COMPLETED,

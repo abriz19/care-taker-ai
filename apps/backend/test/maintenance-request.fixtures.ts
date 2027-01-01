@@ -8,7 +8,7 @@ import {
 import type { ConfigService } from "@nestjs/config";
 import type { HttpAdapterHost } from "@nestjs/core";
 import { Test } from "@nestjs/testing";
-import { UserRole } from "@prisma/client";
+import { UserRole, type ScheduledTask } from "@prisma/client";
 import { generateKeyPair, SignJWT, type KeyLike } from "jose";
 import { NEVER } from "rxjs";
 import request from "supertest";
@@ -114,6 +114,16 @@ export const aiAnswer = (change: object = {}) => ({
   safetyConcerns: ["zz-concern"],
   questions: [],
   ...change,
+});
+
+/** Triage tasks and emails lie in one table, but each test is about one of them. */
+export const splitTasks = <T extends { tasks: ScheduledTask[] }>({
+  tasks,
+  ...request
+}: T) => ({
+  ...request,
+  tasks: tasks.filter(({ type }) => type === "TRIAGE_REQUEST"),
+  emailTasks: tasks.filter(({ type }) => type === "NOTIFY_EMERGENCY"),
 });
 
 /** The settings a worker reads. An empty key switches the AI off. */
@@ -424,16 +434,18 @@ export function createTriage() {
 
       return id;
     },
-    stored: (id: string) =>
-      prisma().maintenanceRequest.findUniqueOrThrow({
-        where: { id },
-        include: {
-          tasks: { orderBy: { createdAt: "asc" } },
-          triageResults: { orderBy: { round: "asc" } },
-          clarifications: { orderBy: [{ round: "asc" }, { key: "asc" }] },
-          activities: { orderBy: { createdAt: "asc" } },
-        },
-      }),
+    stored: async (id: string) =>
+      splitTasks(
+        await prisma().maintenanceRequest.findUniqueOrThrow({
+          where: { id },
+          include: {
+            tasks: { orderBy: { createdAt: "asc" } },
+            triageResults: { orderBy: { round: "asc" } },
+            clarifications: { orderBy: [{ round: "asc" }, { key: "asc" }] },
+            activities: { orderBy: { createdAt: "asc" } },
+          },
+        }),
+      ),
     userIdOf: async (firebaseUid: string) =>
       (await prisma().user.findUniqueOrThrow({ where: { firebaseUid } })).id,
     /** By the database clock, like the queue. */

@@ -518,6 +518,49 @@ describe("the manager's requests", () => {
     expect(screen.getByText("The AI is not sure")).toBeTruthy();
   });
 
+  it("says whether the email about an emergency was sent, and why not", async () => {
+    const entry = (
+      type: "EMERGENCY_EMAIL_FAILED" | "EMERGENCY_EMAIL_SENT",
+      note: string | null,
+    ) => ({
+      id: note ?? type,
+      type,
+      byUser: false,
+      note,
+      createdAt: "2030-01-01T09:00:00.000Z",
+    });
+    await showRequest({
+      activities: [
+        ...[
+          "NOT_CONFIGURED",
+          "NO_ADDRESS",
+          "UNAVAILABLE",
+          "REJECTED",
+          "LIMIT_REACHED",
+          "GAVE_UP",
+          "SOMETHING_NEW",
+        ].map((note) => entry("EMERGENCY_EMAIL_FAILED", note)),
+        entry("EMERGENCY_EMAIL_SENT", null),
+      ],
+    });
+
+    expect(
+      screen.getAllByText("Email about the emergency not sent"),
+    ).toHaveLength(7);
+    for (const text of [
+      /^Email is not set up\..* while this is an emergency\.$/,
+      /^The manager's account has no email address\..* while this is an emergency\.$/,
+      /^The mail server was not available\..* while this is an emergency\.$/,
+      /^The mail server refused the email\..* while this is an emergency\.$/,
+      /^10 emails about this tenant and home went out within 24 hours/,
+      /^It could not be sent for a day/,
+      "Other (SOMETHING_NEW)",
+    ]) {
+      expect(screen.getByText(text)).toBeTruthy();
+    }
+    expect(screen.getByText("Email about the emergency sent")).toBeTruthy();
+  });
+
   it("marks requests that need review, and only those", async () => {
     fake.request.mockResolvedValue(
       page(2, [
